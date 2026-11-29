@@ -6,14 +6,8 @@ from collections.abc import Callable, Iterator
 import pytest
 from httpx2 import AsyncClient
 
-from app.core.http_cache import public_cache_control
 from app.main import app
 from app.modules.classes.router import get_class_search_service
-from app.modules.classes.service import (
-    LOOKUP_TTL_SECONDS,
-    MISSING_SECTION_TTL_SECONDS,
-    SEARCH_TTL_SECONDS,
-)
 from tests.conftest import FIXTURES_DIR
 from tests.unit.test_class_search import FakeBanner
 
@@ -52,8 +46,8 @@ class TestSearchRoute:
         resp = await client.get(
             SECTIONS,
             params=[
-                ("attribute", "ga"),
                 ("attribute", "GW"),
+                ("attribute", "ga"),
                 ("attribute", "GA"),
                 ("instructionalMethod", "OLL"),
                 ("campus", "MN"),
@@ -63,6 +57,7 @@ class TestSearchRoute:
         )
         assert resp.status_code == 200
         sent = banner.requests[-1].url.params
+        # Sorted, so the same codes in any order are one cache entry.
         assert sent["txt_attribute"] == "GA,GW"
         assert sent["txt_instructionalMethod"] == "OLL"
         assert sent["txt_campus"] == "MN"
@@ -118,9 +113,8 @@ class TestSearchRoute:
         use_banner(banner)
         first = await client.get(SECTIONS, params={"subject": "CIS"})
         assert first.status_code == 200
-        assert first.headers["cache-control"] == public_cache_control(
-            SEARCH_TTL_SECONDS
-        )
+        # The API's own cache is the only one, so a refresh reaches it.
+        assert first.headers["cache-control"] == "no-store"
         cursor = first.json()["nextCursor"]
         assert cursor
 
@@ -154,7 +148,7 @@ class TestLookupRoutes:
         assert resp.json() == {
             "terms": [{"code": "202703", "description": "2027 Spring"}]
         }
-        assert resp.headers["cache-control"] == public_cache_control(LOOKUP_TTL_SECONDS)
+        assert resp.headers["cache-control"] == "no-store"
 
     async def test_subjects(self, client: AsyncClient, banner):
         resp = await client.get(
@@ -197,16 +191,13 @@ class TestSectionRoute:
             "courseNumber": "3441",
             "section": "702",
         }
-        assert resp.headers["cache-control"] == public_cache_control(LOOKUP_TTL_SECONDS)
+        assert resp.headers["cache-control"] == "no-store"
 
     async def test_unknown_crn_is_not_found(self, client: AsyncClient, banner):
         resp = await client.get(section_path("202703", "99999"))
         assert resp.status_code == 404
         assert resp.headers["content-type"] == "application/problem+json"
         assert resp.json()["detail"] == "There's no CRN 99999 in this term."
-        assert resp.headers["cache-control"] == public_cache_control(
-            MISSING_SECTION_TTL_SECONDS
-        )
 
     @pytest.mark.parametrize(
         ("crn", "term"), [("123", "202703"), ("123456", "202703"), ("50067", "2027")]

@@ -1,8 +1,5 @@
 import { loggedFetch } from "@/lib/logged-fetch";
 
-/** HTTP statuses Temple's apps answer with when the session has no signed-in student. */
-const SIGNED_OUT_STATUSES: ReadonlySet<number> = new Set([401, 403]);
-
 /**
  * A request to Banner, Banner Self-Service or DARS with the student's
  * cookies, which the extension's host permissions send. A signed-out session
@@ -21,7 +18,10 @@ export function signedInFetch(
   });
 }
 
-/** Whether the answer is the one a session without a signed-in student gets. */
+/**
+ * Whether the answer is the one a session without a signed-in student gets:
+ * every capture shows a redirect to sign-in, never a 401 or 403.
+ */
 export function isSignedOutAnswer(res: Response): boolean {
-  return res.type === "opaqueredirect" || SIGNED_OUT_STATUSES.has(res.status);
+  return res.type === "opaqueredirect";
 }

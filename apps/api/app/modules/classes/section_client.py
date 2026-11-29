@@ -1,6 +1,9 @@
-"""Banner's public section lookup by CRN: the JSON behind Browse Classes'
-"Instructor/Meeting Times" tab, which needs no student login. With
-`first=first` it adds the whole section, live seat counts included.
+"""Banner's public section lookups, which need no student login.
+
+One section comes from the JSON behind Browse Classes' "Instructor/Meeting
+Times" tab: with `first=first` it adds the whole section, live seat counts
+included. Many come from one class search by CRN, whose rows have the same
+fields and counts (reverse-engineering/guest-requests).
 """
 
 from __future__ import annotations
@@ -14,16 +17,18 @@ from typing import Any
 
 import httpx2
 
-from app.modules.classes.client import (
-    REQUEST_TIMEOUT_SECONDS,
-    TEMPLE_SSB_BASE_URL,
-    USER_AGENT,
-)
+from app.modules.classes.client import REQUEST_TIMEOUT_SECONDS, TEMPLE_SSB_BASE_URL
 from app.modules.classes.seats import seats_left
 
 logger = logging.getLogger(__name__)
 
 SECTION_PATH = "/searchResults/getFacultyMeetingTimes"
+SEARCH_PATH = "/searchResults/searchResults"
+# Banner's most rows per page.
+SEARCH_PAGE_SIZE = 500
+# txt_keywordany also matches course numbers (CRN 8065 finds GUS 8065 too), so
+# a search returns a few extra rows; 100 CRNs leaves room for them on a page.
+CRNS_PER_SEARCH = 100
 # Each check run reads every watched CRN; Banner is shared with all of Temple.
 MAX_CONCURRENT_REQUESTS = 5
 _banner_slots = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
@@ -66,9 +71,16 @@ class BannerSection:
 
 
 def parse_section(body: Any) -> BannerSection:
-    """The `section` of a `first=first` answer. Its text is HTML-escaped."""
+    """The `section` of a `first=first` answer."""
     try:
-        section = body["section"]
+        return parse_section_row(body["section"])
+    except (KeyError, TypeError) as exc:
+        raise SectionUnavailable("Banner returned an unexpected section") from exc
+
+
+def parse_section_row(section: Any) -> BannerSection:
+    """A section as both lookups give it. Its text is HTML-escaped."""
+    try:
         return BannerSection(
             title=html.unescape(section["courseTitle"]),
             subject=section["subject"],
@@ -105,16 +117,15 @@ class BannerSectionClient:
         self._base_url = base_url.rstrip("/")
         self._transport = transport
 
+    def _session(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            base_url=self._base_url,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            transport=self._transport,
+        )
+
     async def section(self, term: str, crn: str) -> BannerSection:
-        async with (
-            _banner_slots,
-            httpx2.AsyncClient(
-                base_url=self._base_url,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-                transport=self._transport,
-                headers={"User-Agent": USER_AGENT},
-            ) as session,
-        ):
+        async with _banner_slots, self._session() as session:
             try:
                 response = await session.get(
                     SECTION_PATH,
@@ -134,3 +145,56 @@ class BannerSectionClient:
             except ValueError as exc:
                 raise SectionUnavailable("Banner didn't answer with JSON") from exc
         return parse_section(body)
+
+    async def sections(self, term: str, crns: list[str]) -> dict[str, BannerSection]:
+        """Many sections of one term by CRN, two requests per 100 CRNs instead
+        of one per CRN. A CRN the term lacks is left out."""
+        batches = [
+            crns[start : start + CRNS_PER_SEARCH]
+            for start in range(0, len(crns), CRNS_PER_SEARCH)
+        ]
+        found: dict[str, BannerSection] = {}
+        for batch in await asyncio.gather(
+            *(self._search(term, batch) for batch in batches)
+        ):
+            found.update(batch)
+        return found
+
+    async def _search(self, term: str, crns: list[str]) -> dict[str, BannerSection]:
+        async with _banner_slots, self._session() as session:
+            try:
+                picked = await session.post("/term/search", data={"term": term})
+                picked.raise_for_status()
+                rows = await _search_rows(
+                    session, {"txt_term": term, "txt_keywordany": " ".join(crns)}
+                )
+            except (httpx2.HTTPError, ValueError) as exc:
+                logger.warning("Banner %s failed for %s: %s", SEARCH_PATH, term, exc)
+                raise SectionUnavailable from exc
+        wanted = set(crns)
+        return {
+            row["courseReferenceNumber"]: parse_section_row(row)
+            for row in rows
+            if row.get("courseReferenceNumber") in wanted
+        }
+
+
+async def _search_rows(
+    session: httpx2.AsyncClient, params: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Every row of a search. Later pages come from the same session, which
+    keeps the search's results."""
+    rows: list[dict[str, Any]] = []
+    while True:
+        page = {"pageOffset": str(len(rows))} if rows else {}
+        response = await session.get(
+            SEARCH_PATH,
+            params={**params, **page, "pageMaxSize": str(SEARCH_PAGE_SIZE)},
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            raise SectionUnavailable("Banner returned an unexpected search response")
+        rows += body["data"]
+        if not body["data"] or len(rows) >= (body.get("totalCount") or 0):
+            return rows

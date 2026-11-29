@@ -3390,6 +3390,12 @@
             "title": "Sections",
             "type": "array"
           },
+          "stale": {
+            "default": false,
+            "description": "Banner isn't responding, so this is its last answer, from `fetchedAt`.",
+            "title": "Stale",
+            "type": "boolean"
+          },
           "totalCount": {
             "title": "Totalcount",
             "type": "integer"
@@ -3399,6 +3405,7 @@
           "totalCount",
           "sections",
           "fetchedAt",
+          "stale",
           "nextCursor"
         ],
         "title": "SectionPage",
@@ -4723,16 +4730,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=86400, s-maxage=86400",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {
@@ -4763,7 +4761,7 @@
     },
     "/api/classes/terms/{term}/attributes": {
       "get": {
-        "description": "Section attributes for a term, such as GenEd areas and Writing Intensive.",
+        "description": "Section attributes, such as GenEd areas and Writing Intensive.",
         "operationId": "list_attributes",
         "parameters": [
           {
@@ -4788,16 +4786,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=86400, s-maxage=86400",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {
@@ -4828,7 +4817,7 @@
     },
     "/api/classes/terms/{term}/campuses": {
       "get": {
-        "description": "Campuses with sections in a term, such as Main, Center City and Japan.",
+        "description": "Campuses, such as Main, Center City and Japan. The same list for every term.",
         "operationId": "list_campuses",
         "parameters": [
           {
@@ -4853,16 +4842,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=86400, s-maxage=86400",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {
@@ -4918,16 +4898,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=86400, s-maxage=86400",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {
@@ -5210,16 +5181,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=60, s-maxage=60",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {
@@ -5250,7 +5212,7 @@
     },
     "/api/classes/terms/{term}/sections/{crn}": {
       "get": {
-        "description": "The course a CRN belongs to in a term, such as CIS 3441-702 Software Security.\n\nA CRN names a section only within its term, so the term is part of the path.\nBoth answers are cached for as long as the API keeps them.",
+        "description": "The course a CRN belongs to in a term, such as CIS 3441-702 Software Security.\n\nA CRN names a section only within its term, so the term is part of the path.",
         "operationId": "get_section",
         "parameters": [
           {
@@ -5364,16 +5326,7 @@
                 }
               }
             },
-            "description": "Successful Response",
-            "headers": {
-              "Cache-Control": {
-                "description": "How long browsers and the CDN may reuse this.",
-                "schema": {
-                  "example": "public, max-age=86400, s-maxage=86400",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Successful Response"
           },
           "4XX": {
             "content": {

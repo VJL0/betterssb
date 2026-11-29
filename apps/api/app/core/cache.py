@@ -17,6 +17,8 @@ class Cache(Protocol):
 
     async def set(self, name: str, value: str, ex: int, nx: bool = False) -> Any: ...
 
+    async def delete(self, *names: str) -> Any: ...
+
 
 def get_cache(request: Request) -> Cache | None:
     # Unset when the app runs without its lifespan (tests); lookups then go uncached.
@@ -43,10 +45,23 @@ async def cache_set(cache: Cache | None, key: str, value: str, ttl: int) -> None
         logger.warning("Cache write failed for %s", key, exc_info=True)
 
 
-async def cache_claim(cache: Cache | None, key: str, ttl: int) -> bool:
+async def cache_delete(cache: Cache | None, key: str) -> None:
+    if not cache:
+        return
+    try:
+        await cache.delete(key)
+    except Exception:
+        logger.warning("Cache delete failed for %s", key, exc_info=True)
+
+
+async def cache_claim(
+    cache: Cache | None, key: str, ttl: int, *, claimed_if_down: bool = False
+) -> bool:
     """Set `key` only if it's missing, so one process of several does a job.
 
-    Without a cache there's one process, which always gets it.
+    Without a cache there's one process, which always gets it. When the cache
+    can't be asked, `claimed_if_down` decides: a job that mustn't run twice
+    (sending email) skips its turn, one that only saves work goes ahead.
     """
     if not cache:
         return True
@@ -54,4 +69,4 @@ async def cache_claim(cache: Cache | None, key: str, ttl: int) -> bool:
         return bool(await cache.set(key, "1", ex=ttl, nx=True))
     except Exception:
         logger.warning("Cache claim failed for %s", key, exc_info=True)
-        return False
+        return claimed_if_down

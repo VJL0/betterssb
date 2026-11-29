@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import httpx2
 import pytest
@@ -10,6 +11,7 @@ from app.modules.classes.client import (
     ClassSearchUnavailable,
     SearchFilters,
 )
+from app.modules.classes.schemas import ClassSearchResult
 from app.modules.classes.section_client import (
     BannerSectionClient,
     SectionNotFound,
@@ -18,8 +20,13 @@ from app.modules.classes.section_client import (
 from app.modules.classes.service import (
     LOOKUP_TTL_SECONDS,
     MISSING_SECTION_TTL_SECONDS,
-    SEARCH_TTL_SECONDS,
+    SEARCH_FRESH_FOR,
+    SEARCH_KEPT_SECONDS,
+    SEARCH_POLL_SECONDS,
+    SEARCH_WAIT_SECONDS,
+    TERMS_TTL_SECONDS,
     ClassSearchService,
+    Sleep,
 )
 from tests.conftest import FIXTURES_DIR
 from tests.unit.test_section_client import UNKNOWN_CRN_ERROR_PAGE, section_answer
@@ -43,6 +50,20 @@ class MemoryCache:
         self.ttls[name] = ex
         return True
 
+    async def delete(self, *names: str) -> None:
+        for name in names:
+            self.values.pop(name, None)
+            self.ttls.pop(name, None)
+
+
+class LockedCache(MemoryCache):
+    """Another request holds every lock, as while it asks Banner."""
+
+    async def set(self, name: str, value: str, ex: int, nx: bool = False) -> bool:
+        if nx:
+            return False
+        return await super().set(name, value, ex)
+
 
 class BytesCache(MemoryCache):
     """Answers like Redis without decoding: bytes, not str."""
@@ -50,6 +71,10 @@ class BytesCache(MemoryCache):
     async def get(self, name: str) -> bytes | None:
         value = self.values.get(name)
         return value.encode() if value is not None else None
+
+
+async def no_wait(seconds: float) -> None:
+    pass
 
 
 class FakeBanner:
@@ -98,7 +123,12 @@ class FakeBanner:
             return httpx2.Response(
                 200,
                 json=[
-                    {"code": "CIS", "description": "Computer &amp; Information Science"}
+                    {"code": "ACCT", "description": "Accounting"},
+                    {
+                        "code": "CIS",
+                        "description": "Computer &amp; Information Science",
+                    },
+                    {"code": "MIS", "description": "Management Information Systems"},
                 ],
             )
         if path.endswith("/classSearch/get_campus"):
@@ -128,12 +158,15 @@ class FakeBanner:
             )
         return httpx2.Response(404)
 
-    def service(self, cache: MemoryCache | None = None) -> ClassSearchService:
+    def service(
+        self, cache: MemoryCache | None = None, sleep: Sleep = no_wait
+    ) -> ClassSearchService:
         transport = httpx2.MockTransport(self.handler)
         return ClassSearchService(
             BannerClassSearchClient(BASE_URL, transport=transport),
             BannerSectionClient(BASE_URL, transport=transport),
             cache,
+            sleep,
         )
 
     def paths(self) -> list[str]:
@@ -144,6 +177,35 @@ class FakeBanner:
 
 
 FILTERS = SearchFilters(term="202703", subject="CIS", course_number="2168")
+
+
+async def kept_search(age: timedelta) -> MemoryCache:
+    """A cache holding Banner's answer to `FILTERS` from `age` ago."""
+    cache = MemoryCache()
+    await FakeBanner().service(cache).search(FILTERS)
+    [(key, value)] = cache.values.items()
+    answer = ClassSearchResult.model_validate_json(value)
+    older = answer.model_copy(update={"fetched_at": answer.fetched_at - age})
+    cache.values[key] = older.model_dump_json(by_alias=True)
+    return cache
+
+
+def kept_answer(cache: MemoryCache) -> ClassSearchResult:
+    [value] = cache.values.values()
+    return ClassSearchResult.model_validate_json(value)
+
+
+# Banner needs no header, so only httpx2's own (and the cookie and form ones) go out.
+HTTPX_DEFAULT_HEADERS = {
+    "host",
+    "accept",
+    "accept-encoding",
+    "connection",
+    "user-agent",
+    "cookie",
+    "content-length",
+    "content-type",
+}
 
 
 class TestSearch:
@@ -157,6 +219,28 @@ class TestSearch:
         assert search.url.params["txt_subject"] == "CIS"
         assert search.url.params["txt_courseNumber"] == "2168"
         assert search.url.params["txt_term"] == "202703"
+
+    async def test_sends_only_what_banner_needs(self):
+        """The smallest requests reverse-engineering/guest-requests found."""
+        banner = FakeBanner()
+        await banner.service().search(FILTERS)
+        term_post, search = banner.requests
+        assert not term_post.url.params
+        assert dict(search.url.params) == {
+            "txt_term": "202703",
+            "txt_subject": "CIS",
+            "txt_courseNumber": "2168",
+            "pageMaxSize": "50",
+        }
+        for request in banner.requests:
+            assert set(request.headers) <= HTTPX_DEFAULT_HEADERS
+
+    async def test_sends_the_offset_past_the_first_page(self):
+        banner = FakeBanner()
+        await banner.service().search(
+            SearchFilters(term="202703", subject="CIS", offset=50)
+        )
+        assert banner.requests[1].url.params["pageOffset"] == "50"
 
     async def test_each_search_uses_a_fresh_session(self):
         """Banner keeps the last search in the session, so cookies must not carry over."""
@@ -195,7 +279,7 @@ class TestSearch:
         again = await service.search(FILTERS)
         assert len(banner.requests) == 2
         assert again == first
-        assert list(cache.ttls.values()) == [SEARCH_TTL_SECONDS]
+        assert list(cache.ttls.values()) == [SEARCH_KEPT_SECONDS]
 
     async def test_empty_results_are_not_cached(self):
         """Banner sometimes answers with nothing for a moment; that mustn't stick."""
@@ -220,10 +304,66 @@ class TestSearch:
             async def get(self, name: str) -> str | None:
                 raise ConnectionError("redis is down")
 
-            async def set(self, name: str, value: str, ex: int) -> None:
+            async def set(
+                self, name: str, value: str, ex: int, nx: bool = False
+            ) -> None:
+                raise ConnectionError("redis is down")
+
+            async def delete(self, *names: str) -> None:
                 raise ConnectionError("redis is down")
 
         result = await FakeBanner().service(DownCache()).search(FILTERS)
+        assert result.total_count == 2
+
+    async def test_a_minute_old_answer_is_asked_for_again(self):
+        cache = await kept_search(SEARCH_FRESH_FOR)
+        old = kept_answer(cache)
+        banner = FakeBanner()
+        result = await banner.service(cache).search(FILTERS)
+        assert banner.paths().count("/searchResults/searchResults") == 1
+        assert not result.stale
+        assert result.fetched_at > old.fetched_at
+        assert kept_answer(cache) == result
+
+    async def test_shows_the_last_answer_while_banner_is_down(self):
+        cache = await kept_search(timedelta(minutes=5))
+        result = await FakeBanner(status=503).service(cache).search(FILTERS)
+        assert result.stale
+        assert result.fetched_at == kept_answer(cache).fetched_at
+        assert result.total_count == 2
+
+    async def test_another_request_asking_banner_leaves_the_last_answer(self):
+        """A crowd searching the same course sends Banner one search."""
+        cache = LockedCache()
+        cache.values = (await kept_search(SEARCH_FRESH_FOR)).values
+        banner = FakeBanner()
+        result = await banner.service(cache).search(FILTERS)
+        assert banner.requests == []
+        assert result == kept_answer(cache)
+        assert not result.stale
+
+    async def test_waits_for_another_request_to_answer_first(self):
+        answered = await kept_search(timedelta())
+        cache = LockedCache()
+
+        async def answer_meanwhile(seconds: float) -> None:
+            cache.values = answered.values
+
+        banner = FakeBanner()
+        result = await banner.service(cache, answer_meanwhile).search(FILTERS)
+        assert banner.requests == []
+        assert result == kept_answer(answered)
+
+    async def test_asks_banner_itself_when_the_other_request_never_answers(self):
+        waits: list[float] = []
+
+        async def wait(seconds: float) -> None:
+            waits.append(seconds)
+
+        banner = FakeBanner()
+        result = await banner.service(LockedCache(), wait).search(FILTERS)
+        assert sum(waits) == SEARCH_WAIT_SECONDS
+        assert set(waits) == {SEARCH_POLL_SECONDS}
         assert result.total_count == 2
 
     async def test_different_filters_are_cached_separately(self):
@@ -365,7 +505,7 @@ class TestSearchFilters:
 
 
 class TestLookups:
-    async def test_terms_are_cached_for_a_day(self):
+    async def test_terms_are_cached_for_an_hour(self):
         banner = FakeBanner()
         cache = MemoryCache()
         service = banner.service(cache)
@@ -373,32 +513,56 @@ class TestLookups:
         await service.terms()
         assert [t.code for t in terms] == ["202703"]
         assert len(banner.requests) == 1
-        assert cache.ttls == {"classes:terms": LOOKUP_TTL_SECONDS}
+        assert dict(banner.requests[0].url.params) == {"offset": "1", "max": "10"}
+        assert cache.ttls == {"classes:terms": TERMS_TTL_SECONDS}
 
-    async def test_subjects_are_unescaped_and_keyed_by_query(self):
-        banner = FakeBanner()
-        cache = MemoryCache()
-        subjects = await banner.service(cache).subjects("202703", " cis ")
-        assert subjects[0].description == "Computer & Information Science"
-        assert banner.requests[0].url.params["searchTerm"] == "CIS"
-        assert "classes:subjects:202703:CIS" in cache.values
+    async def test_subjects_are_unescaped(self):
+        subjects = await FakeBanner().service().subjects("202703")
+        assert subjects[1].description == "Computer & Information Science"
 
-    @pytest.mark.parametrize(
-        ("lookup", "path", "code"),
-        [
-            ("campuses", "/classSearch/get_campus", "MN"),
-            ("parts_of_term", "/classSearch/get_partOfTerm", "07A"),
-        ],
-    )
-    async def test_term_lookups_are_cached_per_term(self, lookup, path, code):
+    async def test_subjects_match_the_code_or_name_in_any_case(self):
+        service = FakeBanner().service()
+        assert [s.code for s in await service.subjects("202703", " cis ")] == ["CIS"]
+        assert [s.code for s in await service.subjects("202703", "INFO")] == [
+            "CIS",
+            "MIS",
+        ]
+        assert [s.code for s in await service.subjects("202703", "&")] == ["CIS"]
+
+    async def test_one_cached_subject_list_serves_every_query(self):
         banner = FakeBanner()
         cache = MemoryCache()
         service = banner.service(cache)
-        first = await getattr(service, lookup)("202703")
-        await getattr(service, lookup)("202703")
-        assert [item.code for item in first] == [code]
-        assert banner.paths() == [path]
-        assert banner.requests[0].url.params["term"] == "202703"
+        for query in ("", "cis", "acc"):
+            await service.subjects("202703", query)
+        [request] = banner.requests
+        assert dict(request.url.params) == {
+            "term": "202703",
+            "offset": "1",
+            "max": "500",
+        }
+        assert "classes:subjects:202703" in cache.values
+
+    async def test_campuses_are_one_list_for_every_term(self):
+        banner = FakeBanner()
+        cache = MemoryCache()
+        service = banner.service(cache)
+        first = await service.campuses()
+        await service.campuses()
+        assert [item.code for item in first] == ["MN"]
+        assert banner.paths() == ["/classSearch/get_campus"]
+        assert not banner.requests[0].url.params
+        assert list(cache.ttls.values()) == [LOOKUP_TTL_SECONDS]
+
+    async def test_parts_of_term_are_cached_per_term(self):
+        banner = FakeBanner()
+        cache = MemoryCache()
+        service = banner.service(cache)
+        first = await service.parts_of_term("202703")
+        await service.parts_of_term("202703")
+        assert [item.code for item in first] == ["07A"]
+        assert banner.paths() == ["/classSearch/get_partOfTerm"]
+        assert dict(banner.requests[0].url.params) == {"term": "202703"}
         assert list(cache.ttls.values()) == [LOOKUP_TTL_SECONDS]
 
 

@@ -110,6 +110,11 @@ class ClassSearchResult(BaseSchema):
     fetched_at: datetime = Field(
         description="When Banner returned this data. Seats change."
     )
+    stale: bool = Field(
+        default=False,
+        description="Banner isn't responding, so this is its last answer, "
+        "from `fetchedAt`.",
+    )
 
 
 class SectionPage(ClassSearchResult):

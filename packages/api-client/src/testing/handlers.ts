@@ -243,6 +243,7 @@ export const handlers = [
         totalCount: 0,
         sections: [],
         fetchedAt: FETCHED_AT,
+        stale: false,
         nextCursor: null,
       }),
   ),

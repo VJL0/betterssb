@@ -2090,6 +2090,12 @@ export type SectionPage = {
    */
   sections: Array<ClassSection>;
   /**
+   * Stale
+   *
+   * Banner isn't responding, so this is its last answer, from `fetchedAt`.
+   */
+  stale: boolean;
+  /**
    * Totalcount
    */
   totalCount: number;

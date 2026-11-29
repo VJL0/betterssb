@@ -1,8 +1,10 @@
 """HTTP caching for public read endpoints (RFC 9111).
 
 The API answers `no-store` by default (`app.core.security`). Data that's the same
-for every caller is marked `public` so browsers keep it for `max-age` and Vercel's
-CDN for `s-maxage`, which spares Banner, the Bulletin and the API repeat requests.
+for every caller and fine a while old (the Bulletin, ratings) is marked `public` so
+browsers keep it for `max-age` and Vercel's CDN for `s-maxage`, which spares the
+upstream and the API repeat requests. Banner's class data isn't: its seats
+change by the minute, and its one cache is the class search service's.
 Only successful answers carry it; errors keep `no-store`.
 """
 

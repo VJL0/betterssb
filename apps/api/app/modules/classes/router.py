@@ -4,12 +4,11 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import StringConstraints
 
 from app.core.cache import Cache, get_cache
 from app.core.errors import Problem, upstream_failure_status
-from app.core.http_cache import cached_publicly, public_cache_control
 from app.core.pagination import InvalidCursor, decode_cursor, encode_cursor
 from app.modules.classes.client import (
     TEMPLE_SSB_BASE_URL,
@@ -31,13 +30,10 @@ from app.modules.classes.section_client import (
     SectionNotFound,
     SectionUnavailable,
 )
-from app.modules.classes.service import (
-    LOOKUP_TTL_SECONDS,
-    MISSING_SECTION_TTL_SECONDS,
-    SEARCH_TTL_SECONDS,
-    ClassSearchService,
-)
+from app.modules.classes.service import ClassSearchService
 
+# No HTTP caching (the API's `no-store` default): the service's cache is the
+# only one in front of Banner, so "Refresh" reaches it and gets the newest seats.
 router = APIRouter(prefix="/classes", tags=["classes"])
 
 MAX_PAGE_SIZE = 100
@@ -54,16 +50,12 @@ MAX_CODES = 20
 
 
 @contextmanager
-def banner_errors(
-    not_found: str = "", not_found_headers: dict[str, str] | None = None
-) -> Generator[None]:
+def banner_errors(not_found: str = "") -> Generator[None]:
     """A missing CRN becomes a 404 with `not_found`; Banner failing, a 502 or 504."""
     try:
         yield
     except SectionNotFound as exc:
-        raise HTTPException(
-            status_code=404, detail=not_found, headers=not_found_headers
-        ) from exc
+        raise HTTPException(status_code=404, detail=not_found) from exc
     except (ClassSearchUnavailable, SectionUnavailable) as exc:
         raise HTTPException(
             status_code=upstream_failure_status(exc), detail=UNAVAILABLE
@@ -83,7 +75,7 @@ def get_class_search_service(
 ServiceDep = Annotated[ClassSearchService, Depends(get_class_search_service)]
 
 
-@router.get("/terms", response_model=TermList, **cached_publicly(LOOKUP_TTL_SECONDS))
+@router.get("/terms", response_model=TermList)
 async def list_terms(service: ServiceDep) -> TermList:
     """Terms with a published class schedule, newest first."""
     with banner_errors():
@@ -93,7 +85,6 @@ async def list_terms(service: ServiceDep) -> TermList:
 @router.get(
     "/terms/{term}/subjects",
     response_model=SubjectList,
-    **cached_publicly(LOOKUP_TTL_SECONDS),
 )
 async def list_subjects(
     service: ServiceDep,
@@ -108,29 +99,28 @@ async def list_subjects(
 @router.get(
     "/terms/{term}/attributes",
     response_model=AttributeList,
-    **cached_publicly(LOOKUP_TTL_SECONDS),
 )
 async def list_attributes(service: ServiceDep, term: TermPath) -> AttributeList:
-    """Section attributes for a term, such as GenEd areas and Writing Intensive."""
+    """Section attributes, such as GenEd areas and Writing Intensive."""
+    # Banner keeps one list for every term; the term stays in the URL so every
+    # lookup has the same shape.
     with banner_errors():
-        return AttributeList(attributes=await service.attributes(term))
+        return AttributeList(attributes=await service.attributes())
 
 
 @router.get(
     "/terms/{term}/campuses",
     response_model=CampusList,
-    **cached_publicly(LOOKUP_TTL_SECONDS),
 )
 async def list_campuses(service: ServiceDep, term: TermPath) -> CampusList:
-    """Campuses with sections in a term, such as Main, Center City and Japan."""
+    """Campuses, such as Main, Center City and Japan. The same list for every term."""
     with banner_errors():
-        return CampusList(campuses=await service.campuses(term))
+        return CampusList(campuses=await service.campuses())
 
 
 @router.get(
     "/terms/{term}/parts-of-term",
     response_model=PartOfTermList,
-    **cached_publicly(LOOKUP_TTL_SECONDS),
 )
 async def list_parts_of_term(service: ServiceDep, term: TermPath) -> PartOfTermList:
     """Parts of a term, such as the full term and the 7-week halves, with their dates."""
@@ -139,13 +129,14 @@ async def list_parts_of_term(service: ServiceDep, term: TermPath) -> PartOfTermL
 
 
 def _codes(codes: list[str] | None) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(code.upper() for code in codes or []))
+    """Sorted, since each list matches any of its codes: the same search in any
+    order is one cache entry."""
+    return tuple(sorted({code.upper() for code in codes or []}))
 
 
 @router.get(
     "/terms/{term}/sections",
     response_model=SectionPage,
-    **cached_publicly(SEARCH_TTL_SECONDS),
 )
 async def search_sections(
     service: ServiceDep,
@@ -242,19 +233,11 @@ async def search_sections(
     responses={404: {"model": Problem, "description": "The term has no such CRN"}},
 )
 async def get_section(
-    service: ServiceDep, term: TermPath, crn: CrnPath, response: Response
+    service: ServiceDep, term: TermPath, crn: CrnPath
 ) -> SectionSummary:
     """The course a CRN belongs to in a term, such as CIS 3441-702 Software Security.
 
     A CRN names a section only within its term, so the term is part of the path.
-    Both answers are cached for as long as the API keeps them.
     """
-    with banner_errors(
-        not_found=f"There's no CRN {crn} in this term.",
-        not_found_headers={
-            "Cache-Control": public_cache_control(MISSING_SECTION_TTL_SECONDS)
-        },
-    ):
-        section = await service.section(term, crn)
-    response.headers["Cache-Control"] = public_cache_control(LOOKUP_TTL_SECONDS)
-    return section
+    with banner_errors(not_found=f"There's no CRN {crn} in this term."):
+        return await service.section(term, crn)

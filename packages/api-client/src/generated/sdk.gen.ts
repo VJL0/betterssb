@@ -268,7 +268,7 @@ export const listTerms = <ThrowOnError extends boolean = true>(
 /**
  * List Attributes
  *
- * Section attributes for a term, such as GenEd areas and Writing Intensive.
+ * Section attributes, such as GenEd areas and Writing Intensive.
  */
 export const listAttributes = <ThrowOnError extends boolean = true>(
   options: Options<ListAttributesData, ThrowOnError>,
@@ -282,7 +282,7 @@ export const listAttributes = <ThrowOnError extends boolean = true>(
 /**
  * List Campuses
  *
- * Campuses with sections in a term, such as Main, Center City and Japan.
+ * Campuses, such as Main, Center City and Japan. The same list for every term.
  */
 export const listCampuses = <ThrowOnError extends boolean = true>(
   options: Options<ListCampusesData, ThrowOnError>,
@@ -336,7 +336,6 @@ export const searchSections = <ThrowOnError extends boolean = true>(
  * The course a CRN belongs to in a term, such as CIS 3441-702 Software Security.
  *
  * A CRN names a section only within its term, so the term is part of the path.
- * Both answers are cached for as long as the API keeps them.
  */
 export const getSection = <ThrowOnError extends boolean = true>(
   options: Options<GetSectionData, ThrowOnError>,

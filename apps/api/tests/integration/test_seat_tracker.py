@@ -26,30 +26,49 @@ TERM = "202703"
 CRN = "50067"
 
 
+# A course number txt_keywordany also matches, as Banner's does.
+UNASKED_CRN = "99999"
+
+
 class FakeBanner:
-    """Banner's section lookup, with seats set per CRN."""
+    """Banner's section lookup and CRN search, with seats set per CRN."""
 
     def __init__(self) -> None:
         self.seats: dict[str, int] = {}
         self.cross_list_available: dict[str, int] = {}
         self.down = False
+        self.requests: list[httpx2.Request] = []
 
     def client(self) -> BannerSectionClient:
         return BannerSectionClient(transport=httpx2.MockTransport(self._handle))
 
+    def _section(self, crn: str) -> dict:
+        return section_answer(
+            crn=crn,
+            seats=self.seats.get(crn, 0),
+            cross_list_available=self.cross_list_available.get(crn),
+        )["section"]
+
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
         if self.down:
             return httpx2.Response(503)
+        if request.url.path.endswith("/term/search"):
+            return httpx2.Response(200, json={"fwdURL": "/classSearch/classSearch"})
+        if request.url.path.endswith("/searchResults/searchResults"):
+            asked = request.url.params["txt_keywordany"].split()
+            rows = [
+                self._section(crn)
+                for crn in [*asked, UNASKED_CRN]
+                if crn in self.seats or crn == UNASKED_CRN
+            ]
+            return httpx2.Response(
+                200, json={"success": True, "totalCount": len(rows), "data": rows}
+            )
         crn = request.url.params["courseReferenceNumber"]
         if crn not in self.seats:
             return httpx2.Response(500, text=UNKNOWN_CRN_ERROR_PAGE)
-        return httpx2.Response(
-            200,
-            json=section_answer(
-                seats=self.seats[crn],
-                cross_list_available=self.cross_list_available.get(crn),
-            ),
-        )
+        return httpx2.Response(200, json={"fmt": [], "section": self._section(crn)})
 
 
 class FakeMailer:
@@ -281,6 +300,17 @@ class TestCheck:
         [listed] = (await student.get("/api/seat-watches")).json()["seatWatches"]
         assert listed["seatsAvailable"] == 0
 
+    async def test_a_section_banner_dropped_keeps_the_last_counts(
+        self, student, banner, mailer
+    ):
+        banner.seats[CRN] = 0
+        await watch(student)
+
+        del banner.seats[CRN]
+        resp = await run_check(student)
+
+        assert resp.json() == {"sections": 1, "failed": 1, "emailed": 0}
+
     async def test_one_banner_read_per_section_for_every_student(
         self, student, db, banner, mailer
     ):
@@ -290,9 +320,15 @@ class TestCheck:
         await watch(student)
 
         banner.seats[CRN] = 1
+        banner.requests.clear()
         resp = await run_check(student)
 
         assert resp.json()["sections"] == 1
+        # One term pick and one search, however many students watch it.
+        assert [r.url.path.rsplit("/", 1)[-1] for r in banner.requests] == [
+            "search",
+            "searchResults",
+        ]
         assert sorted(m.to for m in mailer.sent) == [
             "other@gmail.com",
             "student@gmail.com",
