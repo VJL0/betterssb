@@ -1,11 +1,54 @@
 import { useCallback } from "react";
-import { useQueries, type UseQueryResult } from "@tanstack/react-query";
-import type { ClassSection, SectionPage } from "@workspace/api-client";
-import { searchSectionsOptions } from "@workspace/api-client/query";
+import {
+  queryOptions,
+  useQueries,
+  type UseQueryResult,
+} from "@tanstack/react-query";
+import { searchSections, type ClassSection } from "@workspace/api-client";
 import type { PlanCourse } from "./schedule-options";
 
-/** The proxy's page cap; no course at Temple has more sections than this. */
-const SECTIONS_PER_COURSE = 100;
+/** The API's page cap. ENG 0802 had 107 sections in Spring 2027, so a course can take two pages. */
+const PAGE_SIZE = 100;
+const COURSE_SECTIONS = "courseSections";
+
+type CourseNumber = Pick<PlanCourse, "subject" | "courseNumber">;
+
+interface AllSections {
+  sections: ClassSection[];
+  /** When Banner answered the first page. */
+  fetchedAt: string;
+}
+
+async function allSections(
+  term: string,
+  { subject, courseNumber }: CourseNumber,
+  signal: AbortSignal,
+): Promise<AllSections> {
+  const sections: ClassSection[] = [];
+  let fetchedAt: string | null = null;
+  let cursor: string | undefined;
+  do {
+    const { data } = await searchSections({
+      path: { term },
+      query: { subject, courseNumber, limit: PAGE_SIZE, cursor },
+      signal,
+      meta: {
+        errorMessage: `Couldn't load ${subject} ${courseNumber} sections.`,
+      },
+    });
+    sections.push(...data.sections);
+    fetchedAt ??= data.fetchedAt;
+    cursor = data.nextCursor ?? undefined;
+  } while (cursor);
+  return { sections, fetchedAt: fetchedAt ?? new Date().toISOString() };
+}
+
+function courseSectionsOptions(term: string, course: CourseNumber) {
+  return queryOptions({
+    queryKey: [COURSE_SECTIONS, term, course],
+    queryFn: ({ signal }) => allSections(term, course, signal),
+  });
+}
 
 export interface CourseSections {
   status: "idle" | "loading" | "ready" | "error";
@@ -33,7 +76,7 @@ export function useCourseSections(
 
   // Keyed by the course ids alone, so the result only changes when the data does.
   const combine = useCallback(
-    (results: UseQueryResult<SectionPage, unknown>[]): Loaded => {
+    (results: UseQueryResult<AllSections, unknown>[]): Loaded => {
       const courseIds = ids.split(",");
       const sectionsByCourse = new Map<string, ClassSection[]>();
       const times: string[] = [];
@@ -60,16 +103,8 @@ export function useCourseSections(
   );
 
   const loaded = useQueries({
-    queries: courses.map((course) =>
-      searchSectionsOptions({
-        path: { term },
-        query: {
-          subject: course.subject,
-          courseNumber: course.courseNumber,
-          limit: SECTIONS_PER_COURSE,
-        },
-        meta: { errorMessage: `Couldn't load ${course.code} sections.` },
-      }),
+    queries: courses.map(({ subject, courseNumber }) =>
+      courseSectionsOptions(term, { subject, courseNumber }),
     ),
     combine,
   });

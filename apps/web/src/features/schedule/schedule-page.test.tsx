@@ -46,11 +46,13 @@ const GENERATED = [
     sections: [ds001, sys001].flatMap(ssbSectionToInternal),
     score: 92,
     warnings: [],
+    alternatives: {},
   },
   {
     sections: [ds002, sys001].flatMap(ssbSectionToInternal),
     score: 88,
     warnings: [],
+    alternatives: {},
   },
 ];
 /** Every section of the planned courses: what the page must send to generate. */
@@ -66,19 +68,25 @@ function sendsEveryPlannedSection(body: GenerateRequest): boolean {
 }
 
 // Schedules come back only when the page sends every section of the planned
-// courses, so "Schedule 1 of 2" on screen shows the request was right.
+// courses, from every page of the search, so "Schedule 1 of 2" on screen
+// shows the requests were right.
 beforeEach(() => {
   vi.spyOn(toast, "success");
   generationFails = false;
   server.use(
     http.get(`${API}/classes/terms/:term/sections`, ({ request }) => {
-      const courseNumber = new URL(request.url).searchParams.get(
-        "courseNumber",
+      const params = new URL(request.url).searchParams;
+      const sections = ALL.filter(
+        (s) => s.courseNumber === params.get("courseNumber"),
       );
+      // One section a page, so a course with two takes the second page too.
+      const page = Number(params.get("cursor") ?? 0);
       return HttpResponse.json({
-        totalCount: 0,
+        totalCount: sections.length,
         fetchedAt: FETCHED_AT,
-        sections: ALL.filter((s) => s.courseNumber === courseNumber),
+        sections: sections.slice(page, page + 1),
+        nextCursor: page + 1 < sections.length ? String(page + 1) : null,
+        stale: false,
       });
     }),
     http.post<never, GenerateRequest>(
@@ -88,8 +96,11 @@ beforeEach(() => {
           return problemResponse(503, "The schedule service timed out.");
         }
         const body = await request.json();
+        const schedules = sendsEveryPlannedSection(body) ? GENERATED : [];
         return HttpResponse.json({
-          schedules: sendsEveryPlannedSection(body) ? GENERATED : [],
+          schedules,
+          total: schedules.length,
+          totalComplete: true,
         });
       },
     ),

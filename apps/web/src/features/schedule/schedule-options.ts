@@ -1,6 +1,6 @@
 import type { CalendarMeeting } from "@workspace/shared/lib/ics";
 import {
-  WEEKDAYS,
+  WEEK_DAYS,
   parseClockTime,
   parseDays,
   type WeekDay,
@@ -12,14 +12,22 @@ import {
 } from "@workspace/shared/lib/plan";
 import {
   LONG_GAP_MINUTES,
+  isWeekly,
   scheduleStats,
   usesOnlyDays,
   type ScheduleStats,
 } from "@workspace/shared/lib/schedule-stats";
 import { ratedScore } from "@workspace/shared/lib/ratings";
-import { FEW_SEATS_THRESHOLD } from "@workspace/shared/lib/seats";
 import {
+  FEW_SEATS_THRESHOLD,
+  seatsForAnyone,
+} from "@workspace/shared/lib/seats";
+import {
+  VIRTUAL_MEETING,
+  bannerDateToIso,
+  hasSetTime,
   isSupportScheduleType,
+  meetingTimeToDays,
   primaryInstructorName,
   ssbSectionToInternal,
 } from "@workspace/shared/lib/sections";
@@ -34,6 +42,8 @@ import type {
 export type RankBy = "best" | "rating" | "fewerDays";
 /** "planned" keeps a course to the sections already in the plan. */
 export type CourseMode = "any" | "planned";
+/** "waitlist" also tries full sections with waitlist room; "open" only those with a seat now. */
+export type SeatRule = "waitlist" | "open";
 
 export interface ScheduleRules {
   days: WeekDay[];
@@ -42,15 +52,45 @@ export interface ScheduleRules {
   endBefore: number | null;
   rankBy: RankBy;
   modes: Record<string, CourseMode>;
+  seats: SeatRule;
+  /** Banner's campus name, e.g. "Main"; null for any campus. */
+  campus: string | null;
+  /**
+   * Also try sections with no set time (online, TBA). A course that has
+   * nothing else always uses them.
+   */
+  online: boolean;
+  /** Also try Honors sections, which only Honors students can take. A course that has nothing else always uses them. */
+  honors: boolean;
 }
 
+/** Where nearly every student takes classes; Japan, Rome and the others are picked by hand. */
+export const MAIN_CAMPUS = "Main";
+
 export const DEFAULT_RULES: ScheduleRules = {
-  days: [...WEEKDAYS],
+  days: [...WEEK_DAYS],
   startAfter: null,
   endBefore: null,
   rankBy: "best",
   modes: {},
+  seats: "waitlist",
+  campus: MAIN_CAMPUS,
+  online: false,
+  honors: false,
 };
+
+/** Banner's meeting types for the parts a combined section adds to its lecture. */
+const SUPPORT_MEETING_TYPES: ReadonlySet<string> = new Set([
+  "Laboratory",
+  "Recitation",
+]);
+/** Banner's section attribute for Honors sections. */
+const HONORS_ATTRIBUTE = "HO";
+/** Moving between campuses (Main to Health Sciences or Center City) takes about this long. */
+const CAMPUS_CHANGE_MINUTES = 60;
+/** A section meeting over fewer days than this runs for part of the term, like a 7-week course. */
+const PART_OF_TERM_DAYS = 70;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface PlanCourse {
   /** Banner's subjectCourse, e.g. "CIS2168". */
@@ -110,52 +150,175 @@ export function planCourses(plan: TermPlan): PlanCourse[] {
   return [...courses.values()].sort((a, b) => a.code.localeCompare(b.code));
 }
 
-function fitsRules(
+/** Which rules a set of candidates is held to, from looser to stricter. */
+interface Checks {
+  campus: boolean;
+  seats: boolean;
+  times: boolean;
+  days: boolean;
+}
+
+const NO_CHECKS: Checks = {
+  campus: false,
+  seats: false,
+  times: false,
+  days: false,
+};
+const CAMPUS_CHECKS: Checks = { ...NO_CHECKS, campus: true };
+const SEAT_CHECKS: Checks = { ...CAMPUS_CHECKS, seats: true };
+const TIME_CHECKS: Checks = { ...SEAT_CHECKS, times: true };
+const ALL_CHECKS: Checks = { ...TIME_CHECKS, days: true };
+
+function isUntimed(section: ClassSection): boolean {
+  return !ssbSectionToInternal(section).some(hasSetTime);
+}
+
+function isHonors(section: ClassSection): boolean {
+  return section.sectionAttributes.some((a) => a.code === HONORS_ATTRIBUTE);
+}
+
+function meetingKey(meeting: Section): string {
+  return [
+    meeting.days,
+    meeting.startTime,
+    meeting.endTime,
+    meeting.startDate,
+    meeting.endDate,
+  ].join("|");
+}
+
+/**
+ * Sections holding only the lecture other sections share, without the lab
+ * or recitation those add. BIOL 1112 000 in Spring 2027 was the Tuesday and
+ * Thursday lecture of 001–008, each of which adds a lab; taking it alone
+ * skips the lab the course requires (only students exempt from it do).
+ */
+function lectureOnlySections(sections: readonly ClassSection[]): Set<string> {
+  const timed = sections.map((s) => ({
+    crn: s.courseReferenceNumber,
+    meetings: ssbSectionToInternal(s).filter(hasSetTime),
+  }));
+  const lectureOnly = new Set<string>();
+  for (const own of timed) {
+    if (own.meetings.length === 0) continue;
+    const ownKeys = new Set(own.meetings.map(meetingKey));
+    const addsSupport = timed.some(
+      (other) =>
+        other.meetings.length > own.meetings.length &&
+        [...ownKeys].every((key) =>
+          other.meetings.some((m) => meetingKey(m) === key),
+        ) &&
+        other.meetings.some(
+          (m) =>
+            SUPPORT_MEETING_TYPES.has(m.meetingType) &&
+            !ownKeys.has(meetingKey(m)),
+        ),
+    );
+    if (addsSupport) lectureOnly.add(own.crn);
+  }
+  return lectureOnly;
+}
+
+/** Whether the rules allow sections like `section` for a course: always when the course has nothing else. */
+function formatAllowed(
+  allowedByRule: boolean,
+  matches: (section: ClassSection) => boolean,
+  sections: readonly ClassSection[],
+): (section: ClassSection) => boolean {
+  const onlyKind = sections.every(matches);
+  return (section) => allowedByRule || onlyKind || !matches(section);
+}
+
+function atCampus(section: ClassSection, campus: string | null): boolean {
+  return campus === null || section.campusDescription === campus;
+}
+
+/**
+ * A seat any student can take now, or with the waitlist rule a spot on the
+ * waitlist. A section the department closed has neither.
+ */
+function hasRoom(section: ClassSection, rule: SeatRule): boolean {
+  if (!section.openSection) return false;
+  if (seatsForAnyone(section) > 0) return true;
+  return rule === "waitlist" && section.waitAvailable > 0;
+}
+
+/** Format, campus and seats, the rules a planned section is exempt from. */
+function isTakeable(
   section: ClassSection,
   rules: ScheduleRules,
-  checkDays: boolean,
+  checks: Checks,
+  formatOk: (section: ClassSection) => boolean,
 ): boolean {
-  const meetings = ssbSectionToInternal(section);
-  if (meetings.length === 0) return false;
-  return meetings.every(
-    (m) =>
-      (rules.startAfter === null ||
-        parseClockTime(m.startTime) >= rules.startAfter) &&
-      (rules.endBefore === null ||
-        parseClockTime(m.endTime) <= rules.endBefore) &&
-      (!checkDays || parseDays(m.days).every((d) => rules.days.includes(d))),
+  if (!formatOk(section)) return false;
+  if (checks.campus && !atCampus(section, rules.campus)) return false;
+  return !checks.seats || hasRoom(section, rules.seats);
+}
+
+function meetsWithinTimes(
+  meeting: { startTime: string; endTime: string },
+  rules: ScheduleRules,
+): boolean {
+  return (
+    (rules.startAfter === null ||
+      parseClockTime(meeting.startTime) >= rules.startAfter) &&
+    (rules.endBefore === null ||
+      parseClockTime(meeting.endTime) <= rules.endBefore)
   );
+}
+
+function meetsOnAllowedDays(meeting: Section, rules: ScheduleRules): boolean {
+  return parseDays(meeting.days).every((d) => rules.days.includes(d));
 }
 
 /**
  * The meeting blocks the generator may choose from. The rules are hard
  * limits, so sections outside them are left out up front rather than ranked
- * low. Sections without a meeting time can't be placed on a week.
- * `checkDays: false` widens the search for the "allow a day" suggestion.
+ * low; only weekly meetings answer to the times and days (a field trip or
+ * a one-evening seminar doesn't shape the week), and a section with no set
+ * time meets no rule on them at all. Planned
+ * sections stay in whatever their seats or format, since the student may
+ * already hold them. Looser `checks` widen the search to tell why a course
+ * is missing and to suggest a day.
  */
 function candidateMeetings(
   courses: readonly PlanCourse[],
   sectionsByCourse: ReadonlyMap<string, readonly ClassSection[]>,
   rules: ScheduleRules,
-  { checkDays = true }: { checkDays?: boolean } = {},
+  checks: Checks,
 ): Section[] {
   return courses.flatMap((course) => {
+    const sections = sectionsByCourse.get(course.courseId) ?? [];
     const keepPlanned =
       rules.modes[course.courseId] === "planned" &&
       course.plannedCrns.length > 0;
-    return (sectionsByCourse.get(course.courseId) ?? [])
-      .filter(
-        (s) =>
-          (!keepPlanned ||
-            course.plannedCrns.includes(s.courseReferenceNumber)) &&
-          fitsRules(s, rules, checkDays),
-      )
+    const onlineOk = formatAllowed(rules.online, isUntimed, sections);
+    const honorsOk = formatAllowed(rules.honors, isHonors, sections);
+    const lectureOnly = lectureOnlySections(sections);
+    const formatOk = (s: ClassSection) =>
+      onlineOk(s) && honorsOk(s) && !lectureOnly.has(s.courseReferenceNumber);
+    return sections
+      .filter((s) => {
+        const planned = course.plannedCrns.includes(s.courseReferenceNumber);
+        if (keepPlanned && !planned) return false;
+        if (!planned && !isTakeable(s, rules, checks, formatOk)) {
+          return false;
+        }
+        return ssbSectionToInternal(s)
+          .filter(hasSetTime)
+          .filter(isWeekly)
+          .every(
+            (m) =>
+              (!checks.times || meetsWithinTimes(m, rules)) &&
+              (!checks.days || meetsOnAllowedDays(m, rules)),
+          );
+      })
       .flatMap(ssbSectionToInternal);
   });
 }
 
 function componentKey(meeting: Section): string {
-  return `${meeting.courseId}|${meeting.scheduleType}`;
+  return `${meeting.courseId}|${meeting.component}`;
 }
 
 /**
@@ -187,22 +350,27 @@ function withoutCourses(
   return meetings.filter((m) => !courseIds.has(m.courseId));
 }
 
+const NO_ROOM_NOTE: Record<SeatRule, string> = {
+  open: "No section has open seats",
+  waitlist: "Every section and waitlist is full",
+};
+
 export interface Placement {
   /** What the generator gets. Empty when the day rule rules out a whole course. */
   meetings: Section[];
   /** The same without the day rule, for suggesting a day; null when every day is allowed. */
   widened: Section[] | null;
-  /** True when no section can go on a week even with every day allowed. */
+  /** True when no course has a section within the seat and time rules, even with every day allowed. */
   nothingToPlace: boolean;
   /** Why a course is missing from the schedules, by course id. */
   notes: Map<string, string>;
 }
 
 /**
- * Applies the rules to each course's sections. A course with no timed
- * section (online only) or none within the time rules is left out of the
- * schedules with a note. One the day rule rules out entirely leaves no
- * schedule at all, so the builder can suggest a day to turn back on.
+ * Applies the rules to each course's sections. A course with no section this
+ * term, none at the campus, none with room under the seat rule or none within the time rules is
+ * left out of the schedules with a note. One the day rule rules out entirely
+ * leaves no schedule at all, so the builder can suggest a day to turn back on.
  */
 export function placeCourses(
   courses: readonly PlanCourse[],
@@ -218,33 +386,32 @@ export function placeCourses(
       notes: new Map(),
     };
   }
-  const anyTime = candidateMeetings(
-    courses,
-    sectionsByCourse,
-    {
-      ...rules,
-      startAfter: null,
-      endBefore: null,
-    },
-    { checkDays: false },
-  );
-  const withinTimes = candidateMeetings(courses, sectionsByCourse, rules, {
-    checkDays: false,
-  });
-  const withinRules = candidateMeetings(courses, sectionsByCourse, rules);
+  const candidates = (checks: Checks) =>
+    candidateMeetings(courses, sectionsByCourse, rules, checks);
+  const offered = candidates(NO_CHECKS);
+  const withinTimes = candidates(TIME_CHECKS);
+  const withinRules = candidates(ALL_CHECKS);
 
-  const untimed = incompleteCourses(courses, anyTime, anyTime);
-  const outsideTimes = incompleteCourses(courses, anyTime, withinTimes);
-  const outsideDays = incompleteCourses(courses, anyTime, withinRules);
+  const notOffered = incompleteCourses(courses, offered, offered);
+  const elsewhere = incompleteCourses(
+    courses,
+    offered,
+    candidates(CAMPUS_CHECKS),
+  );
+  const noRoom = incompleteCourses(courses, offered, candidates(SEAT_CHECKS));
+  const outsideTimes = incompleteCourses(courses, offered, withinTimes);
+  const outsideDays = incompleteCourses(courses, offered, withinRules);
   const notes = new Map<string, string>();
   for (const course of courses) {
     const id = course.courseId;
-    if (untimed.has(id)) notes.set(id, "Online or no set time");
+    if (notOffered.has(id)) notes.set(id, "No sections this term");
+    else if (elsewhere.has(id)) notes.set(id, `No section at ${rules.campus}`);
+    else if (noRoom.has(id)) notes.set(id, NO_ROOM_NOTE[rules.seats]);
     else if (outsideTimes.has(id)) notes.set(id, "No section fits your times");
     else if (outsideDays.has(id)) notes.set(id, "No section fits these days");
   }
   const blockedByDays = [...outsideDays].some((id) => !outsideTimes.has(id));
-  const daysLimited = rules.days.length < WEEKDAYS.length;
+  const daysLimited = WEEK_DAYS.some((d) => !rules.days.includes(d));
   const placeable = withoutCourses(withinTimes, outsideTimes);
 
   return {
@@ -255,6 +422,30 @@ export function placeCourses(
   };
 }
 
+/** What the courses' sections offer, so the rules show only choices that matter. */
+export interface Offered {
+  campuses: string[];
+  /** Days a section meets every week, weekends included. */
+  days: WeekDay[];
+  honors: boolean;
+}
+
+export function offeredBy(sections: readonly ClassSection[]): Offered {
+  const days = new Set(
+    sections.flatMap((s) =>
+      ssbSectionToInternal(s)
+        .filter(hasSetTime)
+        .filter(isWeekly)
+        .flatMap((m) => parseDays(m.days)),
+    ),
+  );
+  return {
+    campuses: [...new Set(sections.map((s) => s.campusDescription))].sort(),
+    days: WEEK_DAYS.filter((d) => days.has(d)),
+    honors: sections.some(isHonors),
+  };
+}
+
 /**
  * How many section combinations the generator will try: one section per
  * course component (a lab is chosen separately from its lecture).
@@ -262,7 +453,7 @@ export function placeCourses(
 export function combinationCount(meetings: readonly Section[]): number {
   const crnsByComponent = new Map<string, Set<string>>();
   for (const m of meetings) {
-    const key = `${m.courseId}|${m.scheduleType}`;
+    const key = componentKey(m);
     crnsByComponent.set(
       key,
       (crnsByComponent.get(key) ?? new Set()).add(m.crn),
@@ -284,10 +475,15 @@ export interface ScheduleOption {
   id: string;
   score: number;
   meetings: Section[];
+  /** One CRN per slot of the week: of the sections meeting at those times, the one with the most open seats. */
   crns: string[];
+  /** The other sections meeting at the same times as a CRN in `crns`, most open seats first. */
+  sameTime: Record<string, string[]>;
   stats: ScheduleStats;
   /** Mean rating of the lecture instructors; null if none are rated. */
   averageRating: number | null;
+  /** Sections with no open seat, which it takes a waitlist to get into. */
+  fullSections: number;
   tags: ScheduleTag[];
 }
 
@@ -303,23 +499,110 @@ function averageRating(
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
+function isFull(section: ClassSection): boolean {
+  return seatsForAnyone(section) <= 0;
+}
+
+interface CampusMeeting {
+  campus: string;
+  start: number;
+  end: number;
+}
+
+/** In-person weekly meetings by day, with their campus. */
+function campusMeetingsByDay(
+  sections: readonly ClassSection[],
+): Map<WeekDay, CampusMeeting[]> {
+  const byDay = new Map<WeekDay, CampusMeeting[]>();
+  for (const section of sections) {
+    for (const { meetingTime: mt } of section.meetingsFaculty) {
+      const weekly = isWeekly({
+        startDate: bannerDateToIso(mt.startDate),
+        endDate: bannerDateToIso(mt.endDate),
+      });
+      if (!mt.beginTime || !mt.endTime || !weekly) continue;
+      if (mt.meetingTypeDescription === VIRTUAL_MEETING) continue;
+      const meeting = {
+        campus: mt.campusDescription ?? section.campusDescription,
+        start: parseClockTime(mt.beginTime),
+        end: parseClockTime(mt.endTime),
+      };
+      for (const day of parseDays(meetingTimeToDays(mt))) {
+        byDay.set(day, [...(byDay.get(day) ?? []), meeting]);
+      }
+    }
+  }
+  return byDay;
+}
+
+/** Whether some day has back-to-back classes on two campuses with too little time to get between them. */
+export function hasTightCampusChange(
+  sections: readonly ClassSection[],
+): boolean {
+  for (const meetings of campusMeetingsByDay(sections).values()) {
+    const sorted = meetings.toSorted((a, b) => a.start - b.start);
+    for (const [index, next] of sorted.entries()) {
+      const previous = sorted[index - 1];
+      if (
+        previous &&
+        previous.campus !== next.campus &&
+        next.start - previous.end < CAMPUS_CHANGE_MINUTES
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether the section meets for only part of the term, like a 7-week course. */
+function isPartOfTerm(section: ClassSection): boolean {
+  const dates = section.meetingsFaculty.flatMap(({ meetingTime: mt }) => {
+    const start = bannerDateToIso(mt.startDate);
+    const end = bannerDateToIso(mt.endDate);
+    return start && end && isWeekly({ startDate: start, endDate: end })
+      ? [Date.parse(start), Date.parse(end)]
+      : [];
+  });
+  if (dates.length === 0) return false;
+  const span = (Math.max(...dates) - Math.min(...dates)) / MS_PER_DAY;
+  return span < PART_OF_TERM_DAYS;
+}
+
+function seatTag(sections: readonly ClassSection[]): ScheduleTag {
+  const full = sections.filter(isFull).length;
+  if (full > 0) {
+    return {
+      label: full === 1 ? "1 full section" : `${full} full sections`,
+      tone: "destructive",
+    };
+  }
+  if (sections.some((s) => seatsForAnyone(s) < FEW_SEATS_THRESHOLD)) {
+    return { label: "Few seats", tone: "warning" };
+  }
+  return { label: "All open", tone: "success" };
+}
+
 function tagsFor(
   stats: ScheduleStats,
   rating: number | null,
   sections: readonly ClassSection[],
 ): ScheduleTag[] {
-  const tags: ScheduleTag[] = [];
-  if (!stats.daysOnCampus.includes("F")) {
+  const tags: ScheduleTag[] = [seatTag(sections)];
+  if (!stats.daysWithClasses.includes("F")) {
     tags.push({ label: "Fridays off", tone: "success" });
+  }
+  if (hasTightCampusChange(sections)) {
+    tags.push({ label: "Tight campus change", tone: "warning" });
   }
   if (rating !== null) {
     tags.push({ label: `Avg ${rating.toFixed(1)}`, tone: "neutral" });
   }
-  const seats = sections.map((s) => s.seatsAvailable);
-  if (seats.some((n) => n <= 0)) {
-    tags.push({ label: "Full section", tone: "destructive" });
-  } else if (seats.some((n) => n < FEW_SEATS_THRESHOLD)) {
-    tags.push({ label: "Few seats", tone: "warning" });
+  if (sections.some(isUntimed)) {
+    tags.push({ label: "Online", tone: "neutral" });
+  }
+  if (sections.some(isPartOfTerm)) {
+    tags.push({ label: "Part of term", tone: "neutral" });
   }
   if (stats.longestGap >= LONG_GAP_MINUTES) {
     tags.push({ label: "Long gap", tone: "warning" });
@@ -327,6 +610,10 @@ function tagsFor(
   return tags;
 }
 
+/**
+ * Fewer full sections first under every ranking but the student's own pick:
+ * a schedule that needs a waitlist may never happen.
+ */
 function compare(rankBy: RankBy) {
   return (a: ScheduleOption, b: ScheduleOption): number => {
     if (rankBy === "rating") {
@@ -337,7 +624,7 @@ function compare(rankBy: RankBy) {
       const diff = a.stats.daysOnCampus.length - b.stats.daysOnCampus.length;
       if (diff !== 0) return diff;
     }
-    return b.score - a.score;
+    return a.fullSections - b.fullSections || b.score - a.score;
   };
 }
 
@@ -359,12 +646,81 @@ export function buildOptions(
         score: schedule.score,
         meetings: schedule.sections,
         crns,
+        sameTime: schedule.alternatives,
         stats,
         averageRating: rating,
+        fullSections: sections.filter(isFull).length,
         tags: tagsFor(stats, rating, sections),
       };
     })
     .sort(compare(rankBy));
+}
+
+/** The sections a student picked among those meeting at the same times, by the slot's CRN in `option.crns`. */
+export type SlotPicks = Readonly<Record<string, string>>;
+
+export interface Slot {
+  /** The generator's CRN for these times, which identifies the slot. */
+  crn: string;
+  /** The section in the schedule: the student's pick, or the slot's CRN. */
+  section: ClassSection;
+  /** Every section meeting at these times, the chosen one included. */
+  choices: ClassSection[];
+}
+
+/** The option's sections, with the student's picks among same-time sections. */
+export function scheduleSlots(
+  option: ScheduleOption,
+  sectionsByCrn: ReadonlyMap<string, ClassSection>,
+  picks: SlotPicks,
+): Slot[] {
+  return option.crns.flatMap((crn) => {
+    const choices = [crn, ...(option.sameTime[crn] ?? [])].flatMap(
+      (c) => sectionsByCrn.get(c) ?? [],
+    );
+    const picked = choices.find((c) => c.courseReferenceNumber === picks[crn]);
+    const section = picked ?? choices[0];
+    return section ? [{ crn, section, choices }] : [];
+  });
+}
+
+export interface SeatRisk {
+  slot: Slot;
+  /** A section at the same times with more seats anyone can take, which changes nothing else. */
+  sameTime: ClassSection | null;
+  /** The closest ranked schedule without these times; null when none of them works without them. */
+  backup: { option: ScheduleOption; index: number; changes: number } | null;
+}
+
+/**
+ * The schedule's sections that are full or nearly, each with what to fall
+ * back on if it fills first: another section at the same times, or the
+ * schedule changing the fewest other slots, the best ranked of those.
+ */
+export function seatRisks(
+  option: ScheduleOption,
+  slots: readonly Slot[],
+  options: readonly ScheduleOption[],
+): SeatRisk[] {
+  return slots.flatMap((slot) => {
+    const seats = seatsForAnyone(slot.section);
+    if (seats >= FEW_SEATS_THRESHOLD) return [];
+    const sameTime =
+      slot.choices
+        .filter((c) => hasRoom(c, "open") && seatsForAnyone(c) > seats)
+        .toSorted((a, b) => seatsForAnyone(b) - seatsForAnyone(a))[0] ?? null;
+    let backup: SeatRisk["backup"] = null;
+    for (const [index, candidate] of options.entries()) {
+      if (candidate.crns.includes(slot.crn)) continue;
+      const changes = option.crns.filter(
+        (c) => !candidate.crns.includes(c),
+      ).length;
+      if (!backup || changes < backup.changes) {
+        backup = { option: candidate, index, changes };
+      }
+    }
+    return [{ slot, sameTime, backup }];
+  });
 }
 
 /**
@@ -376,7 +732,7 @@ export function dayToAllow(
   allowedDays: readonly WeekDay[],
 ): { day: WeekDay; schedules: number } | null {
   let best: { day: WeekDay; schedules: number } | null = null;
-  for (const day of WEEKDAYS) {
+  for (const day of WEEK_DAYS) {
     if (allowedDays.includes(day)) continue;
     const days = new Set([...allowedDays, day]);
     const count = widened.filter((s) => usesOnlyDays(s.sections, days)).length;

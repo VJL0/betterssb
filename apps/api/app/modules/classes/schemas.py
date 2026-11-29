@@ -90,6 +90,11 @@ class ClassSection(BaseSchema):
         description="Seats a student can register for: Banner's count, capped by "
         "the room left in the section's cross-list group. Negative when over-enrolled.",
     )
+    reserved_seats_available: int = Field(
+        default=0,
+        description="Of `seatsAvailable`, those held for certain students (a major, "
+        "a class year), which others can't take.",
+    )
     wait_capacity: int = 0
     wait_count: int = 0
     wait_available: int = 0

@@ -50,7 +50,7 @@ class TestScheduleRoutes:
         body = {"sections": [], "preferences": {}}
         resp = await client.post("/api/schedules:generate", json=body)
         assert resp.status_code == 200
-        assert resp.json() == {"schedules": []}
+        assert resp.json() == {"schedules": [], "total": 0, "totalComplete": True}
 
     async def test_generate_invalid_body(self, client: AsyncClient):
         resp = await client.post("/api/schedules:generate", json={"bad": "data"})

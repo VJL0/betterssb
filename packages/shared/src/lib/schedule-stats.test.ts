@@ -7,6 +7,7 @@ function section(
   days: string,
   startTime: string,
   endTime: string,
+  overrides: Partial<Section> = {},
 ): Section {
   return {
     crn,
@@ -20,6 +21,11 @@ function section(
     maxSeats: 0,
     term: "",
     scheduleType: "Lecture",
+    component: "main",
+    meetingType: "Class",
+    startDate: null,
+    endDate: null,
+    ...overrides,
   };
 }
 
@@ -37,6 +43,20 @@ describe("scheduleStats", () => {
     // T and R: 10:50→12:30 (100 each); W: 10:50→13:00 (130)
     expect(stats.minutesBetweenClasses).toBe(330);
     expect(stats.longestGap).toBe(130);
+  });
+
+  it("leaves virtual meetings off campus and one-off meetings out of the week", () => {
+    const stats = scheduleStats([
+      section("a", "MW", "10:00", "10:50"),
+      section("b", "F", "12:00", "12:50", { meetingType: "Virtual Meeting" }),
+      section("c", "T", "17:30", "19:00", {
+        startDate: "2027-02-09",
+        endDate: "2027-02-09",
+      }),
+    ]);
+    expect(stats.daysOnCampus).toEqual(["M", "W"]);
+    expect(stats.daysWithClasses).toEqual(["M", "W", "F"]);
+    expect(stats.latestEnd).toBe(12 * 60 + 50);
   });
 
   it("handles an empty schedule", () => {

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { SSBMeetingTime, SSBSection } from "../types/ssb";
 import {
+  bannerDateToIso,
   formatBannerTime,
+  hasSetTime,
   isSupportScheduleType,
   meetingTimeToDays,
   primaryInstructorName,
+  scheduleComponent,
   ssbSectionToInternal,
 } from "./sections";
 
@@ -116,6 +119,29 @@ describe("ssbSectionToInternal", () => {
     );
   });
 
+  it("carries what the generator needs: component, dates, meeting type and seats anyone can take", () => {
+    const [entry] = ssbSectionToInternal(
+      section(
+        [
+          meeting({
+            monday: true,
+            meetingTypeDescription: "Virtual Meeting",
+            startDate: "01/11/2027",
+            endDate: "03/01/2027",
+          }),
+        ],
+        { scheduleTypeDescription: "Lecture and Recitation" },
+      ),
+    );
+    expect(entry).toMatchObject({
+      component: "main",
+      meetingType: "Virtual Meeting",
+      startDate: "2027-01-11",
+      endDate: "2027-03-01",
+      seatsAvailable: 12,
+    });
+  });
+
   it("carries the schedule type so labs are scheduled apart from lectures", () => {
     const [entry] = ssbSectionToInternal(
       section([meeting({ friday: true })], {
@@ -136,9 +162,44 @@ describe("ssbSectionToInternal", () => {
     expect(entries.map((e) => e.days)).toEqual(["T"]);
   });
 
+  it("makes a section with no set time one block with no time", () => {
+    const entries = ssbSectionToInternal(section([meeting({})]));
+    expect(entries).toEqual([
+      expect.objectContaining({
+        crn: "7273",
+        days: "",
+        startTime: null,
+        endTime: null,
+      }),
+    ]);
+    expect(hasSetTime(entries[0]!)).toBe(false);
+  });
+
   it("joins building and room into one location", () => {
     const [entry] = ssbSectionToInternal(section([meeting({ monday: true })]));
     expect(entry?.location).toBe("Science Education and Research Center 116");
+  });
+});
+
+describe("scheduleComponent", () => {
+  it.each([
+    ["Base Lecture", "main"],
+    ["Lecture and Recitation", "main"],
+    ["Lecture and Lab", "main"],
+    ["Lab", "lab"],
+    ["Laboratory", "lab"],
+    ["Recitation", "recitation"],
+    ["Discussion", "discussion"],
+  ])("puts %s in the %s component", (type, component) => {
+    expect(scheduleComponent(type)).toBe(component);
+  });
+});
+
+describe("bannerDateToIso", () => {
+  it("turns Banner's dates into ISO ones", () => {
+    expect(bannerDateToIso("01/11/2027")).toBe("2027-01-11");
+    expect(bannerDateToIso(null)).toBeNull();
+    expect(bannerDateToIso("soon")).toBeNull();
   });
 });
 

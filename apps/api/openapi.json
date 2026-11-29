@@ -865,6 +865,12 @@
             "title": "Partofterm",
             "type": "string"
           },
+          "reservedSeatsAvailable": {
+            "default": 0,
+            "description": "Of `seatsAvailable`, those held for certain students (a major, a class year), which others can't take.",
+            "title": "Reservedseatsavailable",
+            "type": "integer"
+          },
           "scheduleTypeDescription": {
             "default": "",
             "title": "Scheduletypedescription",
@@ -944,6 +950,7 @@
           "maximumEnrollment",
           "enrollment",
           "seatsAvailable",
+          "reservedSeatsAvailable",
           "waitCapacity",
           "waitCount",
           "waitAvailable",
@@ -1568,6 +1575,7 @@
             "items": {
               "$ref": "#/components/schemas/Section-Input"
             },
+            "maxItems": 5000,
             "title": "Sections",
             "type": "array"
           }
@@ -1580,6 +1588,17 @@
       },
       "GeneratedSchedule": {
         "properties": {
+          "alternatives": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Other sections meeting at the same times as a chosen CRN, most open seats first. Any of them makes the same week.",
+            "title": "Alternatives",
+            "type": "object"
+          },
           "score": {
             "title": "Score",
             "type": "number"
@@ -1602,7 +1621,8 @@
         "required": [
           "sections",
           "score",
-          "warnings"
+          "warnings",
+          "alternatives"
         ],
         "title": "GeneratedSchedule",
         "type": "object"
@@ -1615,10 +1635,24 @@
             },
             "title": "Schedules",
             "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "description": "Conflict-free weeks found, of which `schedules` are the best. Sections at the same times count once.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "totalComplete": {
+            "default": true,
+            "description": "False when counting stopped early, so `total` is a lower bound.",
+            "title": "Totalcomplete",
+            "type": "boolean"
           }
         },
         "required": [
-          "schedules"
+          "schedules",
+          "total",
+          "totalComplete"
         ],
         "title": "GeneratedScheduleList",
         "type": "object"
@@ -3228,8 +3262,14 @@
         "type": "object"
       },
       "Section-Input": {
-        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.",
+        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.\n\nA section with no set time (online, TBA) sends one block with no days or\ntimes: it's still a choice, one that never conflicts. Blocks clash only\nwhen their days, times and dates all overlap, so a course in the first\nhalf of the term never clashes with one in the second.",
         "properties": {
+          "component": {
+            "default": "",
+            "description": "The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.",
+            "title": "Component",
+            "type": "string"
+          },
           "courseId": {
             "title": "Courseid",
             "type": "string"
@@ -3239,12 +3279,34 @@
             "type": "string"
           },
           "days": {
+            "default": "",
             "title": "Days",
             "type": "string"
           },
+          "endDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day of the block; none for the whole term.",
+            "title": "Enddate"
+          },
           "endTime": {
-            "title": "Endtime",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"HH:MM\", or none with no set time.",
+            "title": "Endtime"
           },
           "instructor": {
             "title": "Instructor",
@@ -3260,20 +3322,54 @@
             "title": "Maxseats",
             "type": "integer"
           },
+          "meetingType": {
+            "default": "",
+            "description": "Banner's meeting type, such as Class or Virtual Meeting.",
+            "title": "Meetingtype",
+            "type": "string"
+          },
           "scheduleType": {
             "default": "",
-            "description": "Banner schedule type (Lecture, Laboratory…). Each type is scheduled separately.",
+            "description": "Banner schedule type (Lecture, Laboratory…).",
             "title": "Scheduletype",
             "type": "string"
           },
           "seatsAvailable": {
-            "default": 0,
-            "title": "Seatsavailable",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open seats, if known. Zero or fewer leaves only the waitlist.",
+            "title": "Seatsavailable"
+          },
+          "startDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day of the block; none for the whole term.",
+            "title": "Startdate"
           },
           "startTime": {
-            "title": "Starttime",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"HH:MM\", or none with no set time.",
+            "title": "Starttime"
           },
           "term": {
             "default": "",
@@ -3284,17 +3380,20 @@
         "required": [
           "crn",
           "courseId",
-          "instructor",
-          "days",
-          "startTime",
-          "endTime"
+          "instructor"
         ],
         "title": "Section",
         "type": "object"
       },
       "Section-Output": {
-        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.",
+        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.\n\nA section with no set time (online, TBA) sends one block with no days or\ntimes: it's still a choice, one that never conflicts. Blocks clash only\nwhen their days, times and dates all overlap, so a course in the first\nhalf of the term never clashes with one in the second.",
         "properties": {
+          "component": {
+            "default": "",
+            "description": "The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.",
+            "title": "Component",
+            "type": "string"
+          },
           "courseId": {
             "title": "Courseid",
             "type": "string"
@@ -3304,12 +3403,34 @@
             "type": "string"
           },
           "days": {
+            "default": "",
             "title": "Days",
             "type": "string"
           },
+          "endDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day of the block; none for the whole term.",
+            "title": "Enddate"
+          },
           "endTime": {
-            "title": "Endtime",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"HH:MM\", or none with no set time.",
+            "title": "Endtime"
           },
           "instructor": {
             "title": "Instructor",
@@ -3325,20 +3446,54 @@
             "title": "Maxseats",
             "type": "integer"
           },
+          "meetingType": {
+            "default": "",
+            "description": "Banner's meeting type, such as Class or Virtual Meeting.",
+            "title": "Meetingtype",
+            "type": "string"
+          },
           "scheduleType": {
             "default": "",
-            "description": "Banner schedule type (Lecture, Laboratory…). Each type is scheduled separately.",
+            "description": "Banner schedule type (Lecture, Laboratory…).",
             "title": "Scheduletype",
             "type": "string"
           },
           "seatsAvailable": {
-            "default": 0,
-            "title": "Seatsavailable",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open seats, if known. Zero or fewer leaves only the waitlist.",
+            "title": "Seatsavailable"
+          },
+          "startDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day of the block; none for the whole term.",
+            "title": "Startdate"
           },
           "startTime": {
-            "title": "Starttime",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"HH:MM\", or none with no set time.",
+            "title": "Starttime"
           },
           "term": {
             "default": "",
@@ -3357,7 +3512,11 @@
           "seatsAvailable",
           "maxSeats",
           "term",
-          "scheduleType"
+          "scheduleType",
+          "component",
+          "meetingType",
+          "startDate",
+          "endDate"
         ],
         "title": "Section",
         "type": "object"
@@ -5472,7 +5631,7 @@
     },
     "/api/schedules:generate": {
       "post": {
-        "description": "Generate non-conflicting schedules ranked by preference fit.",
+        "description": "Generate non-conflicting schedules, fewest waitlists first, then by\npreference fit, with a count of every one that fits.",
         "operationId": "generate_schedules",
         "requestBody": {
           "content": {

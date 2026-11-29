@@ -73,7 +73,14 @@ def _with_seats_left(section: dict[str, Any]) -> dict[str, Any]:
     seats = seats_left(
         section.get("seatsAvailable", 0), section.get("crossListAvailable")
     )
-    return {**section, "seatsAvailable": seats}
+    reserved = (section.get("reservedSeatSummary") or {}).get(
+        "seatsAvailableReserved"
+    ) or 0
+    return {
+        **section,
+        "seatsAvailable": seats,
+        "reservedSeatsAvailable": min(max(reserved, 0), max(seats, 0)),
+    }
 
 
 def _is_missing_marker(cached: bytes | str) -> bool:

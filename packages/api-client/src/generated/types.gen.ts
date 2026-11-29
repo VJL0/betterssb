@@ -551,6 +551,12 @@ export type ClassSection = {
    */
   partOfTerm: string;
   /**
+   * Reservedseatsavailable
+   *
+   * Of `seatsAvailable`, those held for certain students (a major, a class year), which others can't take.
+   */
+  reservedSeatsAvailable: number;
+  /**
    * Scheduletypedescription
    */
   scheduleTypeDescription: string;
@@ -1025,6 +1031,14 @@ export type GenerateRequest = {
  */
 export type GeneratedSchedule = {
   /**
+   * Alternatives
+   *
+   * Other sections meeting at the same times as a chosen CRN, most open seats first. Any of them makes the same week.
+   */
+  alternatives: {
+    [key: string]: Array<string>;
+  };
+  /**
    * Score
    */
   score: number;
@@ -1046,6 +1060,18 @@ export type GeneratedScheduleList = {
    * Schedules
    */
   schedules: Array<GeneratedSchedule>;
+  /**
+   * Total
+   *
+   * Conflict-free weeks found, of which `schedules` are the best. Sections at the same times count once.
+   */
+  total: number;
+  /**
+   * Totalcomplete
+   *
+   * False when counting stopped early, so `total` is a lower bound.
+   */
+  totalComplete: boolean;
 };
 
 /**
@@ -1963,8 +1989,19 @@ export type SeatWatchResponse = {
  * Section
  *
  * One meeting block of a section. A CRN with several blocks sends one entry per block.
+ *
+ * A section with no set time (online, TBA) sends one block with no days or
+ * times: it's still a choice, one that never conflicts. Blocks clash only
+ * when their days, times and dates all overlap, so a course in the first
+ * half of the term never clashes with one in the second.
  */
 export type SectionInput = {
+  /**
+   * Component
+   *
+   * The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.
+   */
+  component?: string;
   /**
    * Courseid
    */
@@ -1976,11 +2013,19 @@ export type SectionInput = {
   /**
    * Days
    */
-  days: string;
+  days?: string;
+  /**
+   * Enddate
+   *
+   * Last day of the block; none for the whole term.
+   */
+  endDate?: string | null;
   /**
    * Endtime
+   *
+   * "HH:MM", or none with no set time.
    */
-  endTime: string;
+  endTime?: string | null;
   /**
    * Instructor
    */
@@ -1994,19 +2039,35 @@ export type SectionInput = {
    */
   maxSeats?: number;
   /**
+   * Meetingtype
+   *
+   * Banner's meeting type, such as Class or Virtual Meeting.
+   */
+  meetingType?: string;
+  /**
    * Scheduletype
    *
-   * Banner schedule type (Lecture, Laboratory…). Each type is scheduled separately.
+   * Banner schedule type (Lecture, Laboratory…).
    */
   scheduleType?: string;
   /**
    * Seatsavailable
+   *
+   * Open seats, if known. Zero or fewer leaves only the waitlist.
    */
-  seatsAvailable?: number;
+  seatsAvailable?: number | null;
+  /**
+   * Startdate
+   *
+   * First day of the block; none for the whole term.
+   */
+  startDate?: string | null;
   /**
    * Starttime
+   *
+   * "HH:MM", or none with no set time.
    */
-  startTime: string;
+  startTime?: string | null;
   /**
    * Term
    */
@@ -2017,8 +2078,19 @@ export type SectionInput = {
  * Section
  *
  * One meeting block of a section. A CRN with several blocks sends one entry per block.
+ *
+ * A section with no set time (online, TBA) sends one block with no days or
+ * times: it's still a choice, one that never conflicts. Blocks clash only
+ * when their days, times and dates all overlap, so a course in the first
+ * half of the term never clashes with one in the second.
  */
 export type SectionOutput = {
+  /**
+   * Component
+   *
+   * The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.
+   */
+  component: string;
   /**
    * Courseid
    */
@@ -2032,9 +2104,17 @@ export type SectionOutput = {
    */
   days: string;
   /**
-   * Endtime
+   * Enddate
+   *
+   * Last day of the block; none for the whole term.
    */
-  endTime: string;
+  endDate: string | null;
+  /**
+   * Endtime
+   *
+   * "HH:MM", or none with no set time.
+   */
+  endTime: string | null;
   /**
    * Instructor
    */
@@ -2048,19 +2128,35 @@ export type SectionOutput = {
    */
   maxSeats: number;
   /**
+   * Meetingtype
+   *
+   * Banner's meeting type, such as Class or Virtual Meeting.
+   */
+  meetingType: string;
+  /**
    * Scheduletype
    *
-   * Banner schedule type (Lecture, Laboratory…). Each type is scheduled separately.
+   * Banner schedule type (Lecture, Laboratory…).
    */
   scheduleType: string;
   /**
    * Seatsavailable
+   *
+   * Open seats, if known. Zero or fewer leaves only the waitlist.
    */
-  seatsAvailable: number;
+  seatsAvailable: number | null;
+  /**
+   * Startdate
+   *
+   * First day of the block; none for the whole term.
+   */
+  startDate: string | null;
   /**
    * Starttime
+   *
+   * "HH:MM", or none with no set time.
    */
-  startTime: string;
+  startTime: string | null;
   /**
    * Term
    */

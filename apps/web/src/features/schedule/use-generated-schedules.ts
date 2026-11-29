@@ -8,6 +8,7 @@ import {
 import {
   generateSchedules,
   type GeneratedSchedule,
+  type GeneratedScheduleList,
   type SectionOutput as Section,
 } from "@workspace/api-client";
 
@@ -21,7 +22,12 @@ export type GenerationStatus =
 
 export interface GeneratedSchedules {
   status: GenerationStatus;
+  /** The best of them, at most `MAX_SCHEDULES`. */
   schedules: GeneratedSchedule[];
+  /** Every conflict-free week the rules allow; sections at the same times count once. */
+  total: number;
+  /** False when the service stopped counting early, so `total` is a lower bound. */
+  totalComplete: boolean;
   /**
    * With no result under the day rule: schedules with every day allowed,
    * for suggesting a day to turn back on. Empty otherwise.
@@ -37,14 +43,18 @@ export interface GeneratedSchedules {
 
 interface Generated {
   schedules: GeneratedSchedule[];
+  total: number;
+  totalComplete: boolean;
   widened: GeneratedSchedule[];
 }
 
 async function run(
   sections: readonly Section[],
   signal: AbortSignal,
-): Promise<GeneratedSchedule[]> {
-  if (sections.length === 0) return [];
+): Promise<GeneratedScheduleList> {
+  if (sections.length === 0) {
+    return { schedules: [], total: 0, totalComplete: true };
+  }
   const { data } = await generateSchedules({
     body: {
       sections: [...sections],
@@ -54,7 +64,7 @@ async function run(
     signal,
     meta: { errorMessage: "Couldn't generate schedules." },
   });
-  return data.schedules;
+  return data;
 }
 
 async function generate(
@@ -62,12 +72,12 @@ async function generate(
   widenedMeetings: readonly Section[] | null,
   signal: AbortSignal,
 ): Promise<Generated> {
-  const schedules = await run(meetings, signal);
+  const { schedules, total, totalComplete } = await run(meetings, signal);
   const widened =
     schedules.length === 0 && widenedMeetings
-      ? await run(widenedMeetings, signal)
+      ? (await run(widenedMeetings, signal)).schedules
       : NO_SCHEDULES;
-  return { schedules, widened };
+  return { schedules, total, totalComplete, widened };
 }
 
 /**
@@ -140,7 +150,12 @@ export function useGeneratedSchedules(
       else void query.refetch();
     },
   };
-  const empty = { schedules: NO_SCHEDULES, widened: NO_SCHEDULES };
+  const empty = {
+    schedules: NO_SCHEDULES,
+    total: 0,
+    totalComplete: true,
+    widened: NO_SCHEDULES,
+  };
 
   if (nothingToTry) return { ...base, ...empty, status: "idle" };
   if (cancelled) return { ...base, ...empty, status: "cancelled" };

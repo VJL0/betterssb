@@ -6,6 +6,7 @@ import {
   parseClockTime,
   parseDays,
 } from "@workspace/shared/lib/meeting-times";
+import { hasSetTime } from "@workspace/shared/lib/sections";
 import { Card } from "@workspace/ui/components/card";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -57,6 +58,7 @@ function Thumbnail({
           className="relative rounded-sm bg-sidebar ring-1 ring-border ring-inset"
         >
           {option.meetings
+            .filter(hasSetTime)
             .filter((m) => parseDays(m.days).includes(day))
             .map((m, i) => {
               const start = parseClockTime(m.startTime);

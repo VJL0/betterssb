@@ -407,7 +407,8 @@ export const searchProfessors = <ThrowOnError extends boolean = true>(
 /**
  * Generate Schedules
  *
- * Generate non-conflicting schedules ranked by preference fit.
+ * Generate non-conflicting schedules, fewest waitlists first, then by
+ * preference fit, with a count of every one that fits.
  */
 export const generateSchedules = <ThrowOnError extends boolean = true>(
   options: Options<GenerateSchedulesData, ThrowOnError>,

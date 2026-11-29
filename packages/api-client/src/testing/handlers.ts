@@ -286,7 +286,7 @@ export const handlers = [
   ),
   http.post<never, never, GenerateSchedulesResponse>(
     `${API}/schedules\\:generate`,
-    () => HttpResponse.json({ schedules: [] }),
+    () => HttpResponse.json({ schedules: [], total: 0, totalComplete: true }),
   ),
   http.post<never, never, ParseTranscriptPdfResponse>(
     `${API}/transcripts\\:parse`,

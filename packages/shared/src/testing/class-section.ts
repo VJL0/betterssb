@@ -70,6 +70,7 @@ export function classSection(
     maximumEnrollment: 30,
     enrollment: 18,
     seatsAvailable: 12,
+    reservedSeatsAvailable: 0,
     waitCapacity: 10,
     waitCount: 0,
     waitAvailable: 10,

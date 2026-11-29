@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { buildIcs } from "@workspace/shared/lib/ics";
-import { DAY_NAMES, WEEKDAYS } from "@workspace/shared/lib/meeting-times";
+import { DAY_NAMES, WEEK_DAYS } from "@workspace/shared/lib/meeting-times";
 import {
   planCourseColor,
   planCredits,
@@ -49,6 +49,7 @@ import type { Term } from "@/hooks/use-terms";
 import { downloadFile } from "@/lib/download";
 import { formatClockTime } from "@/lib/relative-time";
 import { undoToast } from "@/lib/undo-toast";
+import { ScheduleBackups } from "./schedule-backups";
 import { ScheduleOptionList } from "./schedule-option-list";
 import {
   DEFAULT_RULES,
@@ -56,9 +57,13 @@ import {
   calendarMeetings,
   combinationCount,
   dayToAllow,
+  offeredBy,
   placeCourses,
   planCourses,
+  scheduleSlots,
+  seatRisks,
   type Placement,
+  type SlotPicks,
   type ScheduleRules,
 } from "./schedule-options";
 import { ScheduleRulesCard } from "./schedule-rules";
@@ -70,13 +75,12 @@ import {
   useGeneratedSchedules,
   type GeneratedSchedules,
 } from "./use-generated-schedules";
-import type { ClassSection } from "@workspace/api-client";
 
 const ELAPSED_TICK_MS = 100;
 const MS_PER_SECOND = 1000;
 
 function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
 export function SchedulePage() {
@@ -139,6 +143,7 @@ function ScheduleBuilder({ term }: { term: Term }) {
   const loaded = useCourseSections(term.code, courses);
   const [rules, setRules] = useState<ScheduleRules>(DEFAULT_RULES);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [picks, setPicks] = useState<SlotPicks>({});
   const [view, setView] = useState<ScheduleView>("week");
 
   const ready = loaded.status === "ready";
@@ -212,9 +217,10 @@ function ScheduleBuilder({ term }: { term: Term }) {
     );
   }
 
-  const selectedSections: ClassSection[] = current
-    ? current.crns.flatMap((crn) => sectionsByCrn.get(crn) ?? [])
-    : [];
+  const slots = current ? scheduleSlots(current, sectionsByCrn, picks) : [];
+  const selectedSections = slots.map((slot) => slot.section);
+  const pick = (slot: string, crn: string) =>
+    setPicks((previous) => ({ ...previous, [slot]: crn }));
   const now = new Date().toISOString();
   const scheduled = selectedSections.map((s) => plannedSectionFrom(s, now));
   const scheduledCourses = new Set(scheduled.map((s) => s.courseId));
@@ -310,6 +316,7 @@ function ScheduleBuilder({ term }: { term: Term }) {
             colorFor={colorFor}
             notes={placement.notes}
             ratingsReady={ratings.status === "ready"}
+            offered={offeredBy(allSections)}
           />
         </div>
 
@@ -350,11 +357,18 @@ function ScheduleBuilder({ term }: { term: Term }) {
                   return rating === undefined ? undefined : ratedScore(rating);
                 }}
               />
+              <ScheduleBackups
+                risks={seatRisks(current, slots, options)}
+                plan={plan}
+                onSelect={setSelectedId}
+                onPick={pick}
+              />
               <ScheduleSectionsTable
                 heading={`Sections in schedule ${index + 1}`}
-                sections={selectedSections}
+                slots={slots}
                 plan={plan}
                 ratings={ratings}
+                onPick={pick}
               />
             </div>
           )}
@@ -384,7 +398,12 @@ function foundText(
   if (loadStatus === "loading") return "loading sections";
   if (generated.status === "loading") return "building schedules";
   if (generated.status !== "ready") return "no schedules yet";
-  if (found >= MAX_SCHEDULES) return `the best ${MAX_SCHEDULES} schedules`;
+  const total = generated.totalComplete
+    ? plural(generated.total, "schedule")
+    : `Over ${generated.total.toLocaleString()} schedules`;
+  if (!generated.totalComplete || generated.total > found) {
+    return `${total} fit your rules, the best ${found} below`;
+  }
   return `${plural(found, "schedule")} fit your rules`;
 }
 
@@ -432,21 +451,25 @@ function MainState({
   }
 
   if (placement.nothingToPlace) {
-    const timesSet = rules.startAfter !== null || rules.endBefore !== null;
+    const rulesSet =
+      rules.startAfter !== null ||
+      rules.endBefore !== null ||
+      rules.seats !== DEFAULT_RULES.seats ||
+      rules.campus !== DEFAULT_RULES.campus;
     return (
       <Empty className="border border-dashed">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <CalendarDaysIcon />
           </EmptyMedia>
-          <EmptyTitle>No sections to place on a week</EmptyTitle>
+          <EmptyTitle>No sections to choose from</EmptyTitle>
           <EmptyDescription>
-            {timesSet
-              ? "No section of your courses meets within these times."
-              : "Your courses only have online sections or sections without a set time in Banner."}
+            {rulesSet
+              ? "No section of your courses fits these rules."
+              : "Banner has no section of your courses with a seat or waitlist spot left."}
           </EmptyDescription>
         </EmptyHeader>
-        {timesSet && (
+        {rulesSet && (
           <EmptyContent>
             <Button
               variant="outline"
@@ -584,7 +607,7 @@ function NoFit({
             onClick={() =>
               onRules({
                 ...rules,
-                days: WEEKDAYS.filter(
+                days: WEEK_DAYS.filter(
                   (d) => rules.days.includes(d) || d === suggestion.day,
                 ),
               })

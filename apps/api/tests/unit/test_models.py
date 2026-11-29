@@ -48,7 +48,7 @@ class TestCourseModels:
             start_time="09:00",
             end_time="09:50",
         )
-        assert s.seats_available == 0
+        assert s.seats_available is None
         assert s.location == ""
         assert s.term == ""
 

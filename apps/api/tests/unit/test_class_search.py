@@ -271,6 +271,22 @@ class TestSearch:
         result = await FakeBanner(search_body=body).service().search(FILTERS)
         assert [s.seats_available for s in result.sections] == [0, 0]
 
+    async def test_counts_the_open_seats_held_for_certain_students(self):
+        """ACCT 3512 in Spring 2027: 17 open, 6 of them reserved."""
+        body = json.loads((FIXTURES_DIR / "class_search.json").read_text())
+        body["data"][0] |= {
+            "seatsAvailable": 17,
+            "reservedSeatSummary": {
+                "seatsAvailableReserved": 6,
+                "seatsAvailableUnreserved": 11,
+            },
+        }
+        body["data"][1] |= {"seatsAvailable": 2, "reservedSeatSummary": None}
+        result = await FakeBanner(search_body=body).service().search(FILTERS)
+        assert [
+            (s.seats_available, s.reserved_seats_available) for s in result.sections
+        ] == [(17, 6), (2, 0)]
+
     async def test_serves_repeat_searches_from_cache(self):
         banner = FakeBanner()
         cache = MemoryCache()
