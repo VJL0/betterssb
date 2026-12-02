@@ -42,12 +42,8 @@ describe("isSignedInToBanner", () => {
     await expect(isSignedInToBanner()).resolves.toBe(false);
   });
 
-  it.each([
-    ["a redirect to sign in", stoppedRedirect()],
-    ["a 401", new Response("", { status: 401 })],
-    ["a 403", new Response("", { status: 403 })],
-  ])("is signed out on %s", async (_name, response) => {
-    stubFetch(response);
+  it("is signed out on a redirect to sign in", async () => {
+    stubFetch(stoppedRedirect());
     await expect(isSignedInToBanner()).resolves.toBe(false);
   });
 

@@ -5,7 +5,9 @@ import {
   emptyPlan,
   plannedSectionFrom,
 } from "@workspace/shared/lib/plan";
-import { ssbSectionToInternal } from "@workspace/shared/lib/sections";
+import { meetingTimeToDays } from "@workspace/shared/lib/sections";
+import { seatsForAnyone } from "@workspace/shared/lib/seats";
+import { parseDays, WEEK_DAYS } from "@workspace/shared/lib/meeting-times";
 import {
   classSection,
   meetingTime,
@@ -14,14 +16,15 @@ import {
   DEFAULT_RULES,
   buildOptions,
   calendarMeetings,
-  combinationCount,
-  dayToAllow,
-  placeCourses,
   planCourses,
+  scheduleCrns,
+  scheduleRequest,
+  scheduleSlots,
+  seatRisks,
 } from "./schedule-options";
 import type {
+  BuiltSchedule,
   ClassSection,
-  GeneratedSchedule,
   RmpRating,
 } from "@workspace/api-client";
 
@@ -58,19 +61,36 @@ const online = classSection({
   meetings: [meetingTime("", null, null)],
 });
 
-function byCourse(...sections: ClassSection[]) {
-  const map = new Map<string, ClassSection[]>();
-  for (const s of sections) {
-    map.set(s.subjectCourse, [...(map.get(s.subjectCourse) ?? []), s]);
-  }
-  return map;
-}
-
-function schedule(sections: ClassSection[], score: number): GeneratedSchedule {
+/** A schedule as the API answers it, its days worked out from the sections. */
+function schedule(
+  sections: ClassSection[],
+  score: number,
+  alternatives: Record<string, string[]> = {},
+): BuiltSchedule {
+  const days = new Set(
+    sections.flatMap((s) =>
+      s.meetingsFaculty.flatMap((m) =>
+        parseDays(meetingTimeToDays(m.meetingTime)),
+      ),
+    ),
+  );
+  const week = WEEK_DAYS.filter((d) => days.has(d));
   return {
-    sections: sections.flatMap(ssbSectionToInternal),
+    crns: sections.map((s) => s.courseReferenceNumber),
+    alternatives,
     score,
-    warnings: [],
+    fullSections: sections.filter((s) => seatsForAnyone(s) <= 0).length,
+    stats: {
+      daysOnCampus: week,
+      daysWithClasses: week,
+      earliestStart: null,
+      latestEnd: null,
+      minutesBetweenClasses: 0,
+      longestGap: 0,
+      online: false,
+      partOfTerm: false,
+      tightCampusChange: false,
+    },
   };
 }
 
@@ -113,69 +133,34 @@ describe("planCourses", () => {
   });
 });
 
-describe("placeCourses", () => {
-  const plan = [ds001, sys001, online].reduce(
-    (p, s) => addSection(p, plannedSectionFrom(s, NOW), NOW),
-    emptyPlan("202703", "Spring 2027"),
-  );
-  const courses = planCourses(plan);
-  const sections = byCourse(ds001, ds002, sys001, sysLab, online);
-
-  it("leaves out online courses with a note and keeps the rest", () => {
-    const placement = placeCourses(courses, sections, DEFAULT_RULES, true);
-    expect(placement.notes.get("MATH1041")).toBe("Online or no set time");
-    expect(new Set(placement.meetings.map((m) => m.crn))).toEqual(
-      new Set(["41207", "41208", "41311", "41315"]),
-    );
-    expect(placement.widened).toBeNull();
-    expect(combinationCount(placement.meetings)).toBe(2);
-  });
-
-  it("leaves out a course whose lab no longer fits the times", () => {
-    const placement = placeCourses(
-      courses,
-      sections,
-      { ...DEFAULT_RULES, endBefore: 13 * 60 },
-      true,
-    );
-    expect(placement.notes.get("CIS2107")).toBe("No section fits your times");
-    expect(placement.meetings.some((m) => m.courseId === "CIS2107")).toBe(
-      false,
-    );
-  });
-
-  it("drops sections outside the time rules", () => {
-    const placement = placeCourses(
-      courses,
-      sections,
-      { ...DEFAULT_RULES, startAfter: 10 * 60 },
-      true,
-    );
-    expect(placement.meetings.some((m) => m.crn === "41207")).toBe(false);
-    expect(placement.meetings.some((m) => m.crn === "41208")).toBe(true);
-  });
-
-  it("gives the generator nothing when the day rule rules out a whole course, but widens", () => {
-    const placement = placeCourses(
-      courses,
-      sections,
-      { ...DEFAULT_RULES, days: ["M", "T", "W", "R"] },
-      true,
-    );
-    expect(placement.notes.get("CIS2107")).toBe("No section fits these days");
-    expect(placement.meetings).toEqual([]);
-    expect(placement.widened?.length).toBeGreaterThan(0);
-    expect(placement.nothingToPlace).toBe(false);
-  });
-
-  it("keeps a course to its planned sections when asked", () => {
-    const placement = placeCourses(
-      courses,
-      sections,
-      { ...DEFAULT_RULES, modes: { CIS2168: "planned" } },
-      true,
-    );
-    expect(placement.meetings.some((m) => m.crn === "41208")).toBe(false);
+describe("scheduleRequest", () => {
+  it("sends the courses, their planned sections and the rules the API applies", () => {
+    let plan = emptyPlan("202703", "Spring 2027");
+    plan = addSection(plan, plannedSectionFrom(ds001, NOW), NOW);
+    const request = scheduleRequest("202703", planCourses(plan), {
+      ...DEFAULT_RULES,
+      rankBy: "rating",
+      modes: { CIS2168: "planned" },
+    });
+    expect(request).toEqual({
+      term: "202703",
+      courses: [
+        {
+          subject: "CIS",
+          courseNumber: "2168",
+          plannedCrns: ["41207"],
+          onlyPlanned: true,
+        },
+      ],
+      rules: {
+        days: ["M", "T", "W", "R", "F", "S", "U"],
+        startAfter: null,
+        endBefore: null,
+        seats: "waitlist",
+        campus: "Main",
+        online: false,
+      },
+    });
   });
 });
 
@@ -208,9 +193,24 @@ describe("buildOptions", () => {
       "41208-41311-41315",
     ]);
     expect(options[0]!.tags.map((t) => t.label)).toEqual([
-      "Fridays off",
       "Few seats",
+      "Fridays off",
     ]);
+  });
+
+  it("ranks schedules with fewer full sections first, then by score", () => {
+    const full = classSection({ seatsAvailable: 0, waitAvailable: 5 });
+    const options = buildOptions(
+      [schedule([full, sys001], 99), fewerDays],
+      new Map([...sectionsByCrn, [full.courseReferenceNumber, full]]),
+      new Map(),
+      "best",
+    );
+    expect(options.map((o) => o.fullSections)).toEqual([0, 1]);
+    expect(options[1]!.tags[0]).toEqual({
+      label: "1 full section",
+      tone: "destructive",
+    });
   });
 
   it("ranks by fewer days on campus", () => {
@@ -230,17 +230,77 @@ describe("buildOptions", () => {
   });
 });
 
-describe("dayToAllow", () => {
-  it("suggests the day that lets the most schedules through", () => {
-    const widened = [
-      schedule([ds002, sys001, sysLab], 95),
-      schedule([ds001, sys001, sysLab], 90),
-    ];
-    expect(dayToAllow(widened, ["M", "T", "W", "R"])).toEqual({
-      day: "F",
-      schedules: 2,
+describe("scheduleSlots and seatRisks", () => {
+  const full = classSection({
+    courseReferenceNumber: "41208",
+    sequenceNumber: "002",
+    meetings: [meetingTime("MWF", "1100", "1150")],
+    seatsAvailable: 0,
+  });
+  const sameTimeOpen = classSection({
+    courseReferenceNumber: "41209",
+    sequenceNumber: "003",
+    meetings: [meetingTime("MWF", "1100", "1150")],
+    seatsAvailable: 9,
+  });
+  const sectionsByCrn = new Map(
+    [ds001, full, sameTimeOpen, sys001, sysLab].map((s) => [
+      s.courseReferenceNumber,
+      s,
+    ]),
+  );
+  const options = buildOptions(
+    [schedule([full, sys001, sysLab], 99), schedule([ds001, sys001], 90)],
+    sectionsByCrn,
+    new Map(),
+    "best",
+  );
+  const withFull = options.find((o) => o.crns.includes("41208"))!;
+
+  it("names the closest schedule without each full or nearly full section", () => {
+    const risks = seatRisks(
+      withFull,
+      scheduleSlots(withFull, sectionsByCrn, {}),
+      options,
+    );
+    expect(risks.map((r) => r.slot.section.courseReferenceNumber)).toEqual([
+      "41208",
+      "41311",
+    ]);
+    expect(risks[0]!.backup).toEqual(
+      expect.objectContaining({ index: 0, changes: 2 }),
+    );
+    // Every schedule here takes 41311, so none is left without it.
+    expect(risks[1]!.backup).toBeNull();
+  });
+
+  it("offers a section at the same time first, and takes the student's pick", () => {
+    const [withSameTime] = buildOptions(
+      [schedule([full, sys001, sysLab], 99, { "41208": ["41209"] })],
+      sectionsByCrn,
+      new Map(),
+      "best",
+    );
+    const slots = scheduleSlots(withSameTime!, sectionsByCrn, {});
+    const [risk] = seatRisks(withSameTime!, slots, options);
+    expect(risk!.sameTime?.courseReferenceNumber).toBe("41209");
+
+    const picked = scheduleSlots(withSameTime!, sectionsByCrn, {
+      "41208": "41209",
     });
-    expect(dayToAllow([], ["M"])).toBeNull();
+    expect(picked[0]!.section.courseReferenceNumber).toBe("41209");
+    expect(picked[0]!.choices).toHaveLength(2);
+  });
+});
+
+describe("scheduleCrns", () => {
+  it("lists each CRN the schedules use or offer at the same time once", () => {
+    expect(
+      scheduleCrns([
+        schedule([ds001, sys001], 90, { "41207": ["41299"] }),
+        schedule([ds002, sys001], 80),
+      ]).sort(),
+    ).toEqual(["41207", "41208", "41299", "41311"]);
   });
 });
 

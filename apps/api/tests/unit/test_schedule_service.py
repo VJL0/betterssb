@@ -1,274 +1,191 @@
 from __future__ import annotations
 
-import pytest
+from datetime import UTC, datetime
 
-from app.modules.schedule.schemas import SchedulePreferences, Section
-from app.modules.schedule.service import (
-    ScheduleService,
-    _has_conflict,
-    _parse_time,
-    _score_schedule,
-    _times_overlap,
-)
+from app.modules.classes.client import ClassSearchUnavailable, SearchFilters
+from app.modules.classes.schemas import ClassSearchResult, ClassSection
+from app.modules.schedule.offerings import offering
+from app.modules.schedule.schemas import PlannedCourse, ScheduleRequest, ScheduleRules
+from app.modules.schedule.service import ScheduleService
+from app.modules.schedule.week import week_stats
+from tests.unit.schedule_sections import meeting, section
+
+FETCHED_AT = datetime(2026, 11, 28, 12, tzinfo=UTC)
 
 
-def _meeting(
-    crn: str,
-    course_id: str,
-    days: str,
-    start: str,
-    end: str,
-    schedule_type: str = "",
-) -> Section:
-    return Section(
-        crn=crn,
-        course_id=course_id,
-        instructor="X",
-        days=days,
-        start_time=start,
-        end_time=end,
-        schedule_type=schedule_type,
+class FakeClassSearch:
+    """Banner's search over a fixed term, `page_size` rows a page."""
+
+    def __init__(self, *sections: ClassSection, page_size: int = 500, down=()):
+        self.sections = sections
+        self.page_size = page_size
+        self.down = set(down)
+        self.searches: list[SearchFilters] = []
+
+    async def search(self, filters: SearchFilters) -> ClassSearchResult:
+        self.searches.append(filters)
+        if filters.subject + filters.course_number in self.down:
+            raise ClassSearchUnavailable
+        rows = [
+            s
+            for s in self.sections
+            if s.subject == filters.subject
+            and s.course_number.startswith(filters.course_number)
+        ]
+        page = rows[filters.offset : filters.offset + self.page_size]
+        return ClassSearchResult(
+            total_count=len(rows), sections=page, fetched_at=FETCHED_AT
+        )
+
+
+def request(*courses: str, **rules) -> ScheduleRequest:
+    return ScheduleRequest(
+        term="202703",
+        courses=[
+            PlannedCourse(subject=c.rstrip("0123456789"), course_number=c[-4:])
+            for c in courses
+        ],
+        rules=ScheduleRules(**rules),
     )
 
 
-class TestParseTime:
-    def test_valid_time(self):
-        t = _parse_time("09:30")
-        assert t.hour == 9
-        assert t.minute == 30
-
-    def test_midnight(self):
-        t = _parse_time("00:00")
-        assert t.hour == 0
-
-    def test_invalid_format(self):
-        with pytest.raises(ValueError):
-            _parse_time("9am")
+async def build(classes: FakeClassSearch, req: ScheduleRequest):
+    return await ScheduleService(classes).build(req)  # type: ignore[arg-type]
 
 
-class TestTimesOverlap:
-    @staticmethod
-    def _sec(days: str, start: str, end: str) -> Section:
-        return Section(
-            crn="X",
-            course_id="X",
-            instructor="X",
-            days=days,
-            start_time=start,
-            end_time=end,
+async def test_builds_weeks_with_the_sections_they_use():
+    classes = FakeClassSearch(
+        section("1", "CIS2168", meeting("TR", "0930", "1045")),
+        section("2", "CIS2168", meeting("TR", "0930", "1045"), seats=2),
+        section("3", "CIS2107", meeting("MW", "1000", "1050")),
+    )
+    result = await build(classes, request("CIS2168", "CIS2107"))
+    assert (result.total, result.total_complete) == (1, True)
+    [week] = result.schedules
+    assert sorted(week.crns) == ["1", "3"]
+    assert week.alternatives == {"1": ["2"]}
+    assert {s.course_reference_number for s in result.sections} == {"1", "2", "3"}
+    assert week.stats.days_on_campus == ["M", "T", "W", "R"]
+
+
+async def test_loads_every_page_and_only_the_course_asked_for():
+    """ENG 0802 had 107 sections in Spring 2027; a looser match found ENG 08021."""
+    sections = [
+        section(
+            str(n),
+            "ENG0802",
+            meeting("MW", f"{8 + n % 10:02d}00", f"{8 + n % 10:02d}50"),
         )
-
-    def test_no_overlap_different_days(self):
-        a = self._sec("MWF", "09:00", "09:50")
-        b = self._sec("TR", "09:00", "09:50")
-        assert _times_overlap(a, b) is False
-
-    def test_overlap_same_day(self):
-        a = self._sec("MWF", "09:00", "09:50")
-        b = self._sec("MWF", "09:30", "10:20")
-        assert _times_overlap(a, b) is True
-
-    def test_adjacent_no_overlap(self):
-        a = self._sec("MWF", "09:00", "09:50")
-        b = self._sec("MWF", "09:50", "10:40")
-        assert _times_overlap(a, b) is False
-
-    def test_contained(self):
-        a = self._sec("T", "08:00", "11:00")
-        b = self._sec("T", "09:00", "10:00")
-        assert _times_overlap(a, b) is True
+        for n in range(107)
+    ]
+    other = section("999", "ENG08021", meeting("F", "0900", "0950"))
+    classes = FakeClassSearch(*sections, other, page_size=50)
+    result = await build(classes, request("ENG0802"))
+    assert [f.offset for f in classes.searches] == [0, 50, 100]
+    assert result.total == 10
+    assert "999" not in {s.course_reference_number for s in result.sections}
 
 
-class TestHasConflict:
-    @staticmethod
-    def _sec(days: str, start: str, end: str) -> Section:
-        return Section(
-            crn="X",
-            course_id="X",
-            instructor="X",
-            days=days,
-            start_time=start,
-            end_time=end,
+async def test_leaves_out_a_course_banner_did_not_return():
+    classes = FakeClassSearch(section("1", "CIS2168", meeting()), down={"CIS2107"})
+    result = await build(classes, request("CIS2168", "CIS2107"))
+    assert result.unavailable == ["CIS2107"]
+    assert result.total == 1
+
+
+async def test_suggests_the_day_that_gives_the_most_weeks():
+    classes = FakeClassSearch(
+        section("1", "CIS2168", meeting("TR", "0930", "1045")),
+        section("2", "CIS2107", meeting("F", "1000", "1050")),
+        section("3", "CIS2107", meeting("F", "1300", "1350")),
+        section("4", "CIS2107", meeting("S", "1000", "1050")),
+    )
+    result = await build(
+        classes, request("CIS2168", "CIS2107", days=["M", "T", "W", "R"])
+    )
+    assert result.schedules == []
+    assert result.notes == {"CIS2107": "No section fits these days"}
+    assert result.suggestion is not None
+    assert (result.suggestion.day, result.suggestion.schedules) == ("F", 2)
+
+
+async def test_says_when_nothing_fits_the_rules():
+    classes = FakeClassSearch(section("1", "CIS2168", meeting("TR", "0930", "1045")))
+    result = await build(classes, request("CIS2168", start_after=11 * 60))
+    assert result.nothing_to_place
+    assert result.suggestion is None
+    assert result.notes == {"CIS2168": "No section fits your times"}
+
+
+class TestWeekStats:
+    def test_leaves_virtual_meetings_off_campus_and_one_offs_out_of_the_week(self):
+        stats = week_stats(
+            [
+                offering(section("1", "A1000", meeting("MW", "1000", "1050"))),
+                offering(
+                    section(
+                        "2",
+                        "B1000",
+                        meeting("F", "1200", "1250", kind="Virtual Meeting"),
+                    )
+                ),
+                offering(
+                    section(
+                        "3",
+                        "C1000",
+                        meeting(
+                            "T",
+                            "1730",
+                            "1900",
+                            start_date="02/09/2027",
+                            end_date="02/09/2027",
+                        ),
+                    )
+                ),
+            ]
         )
+        assert stats.days_on_campus == ["M", "W"]
+        assert stats.days_with_classes == ["M", "W", "F"]
+        assert stats.latest_end == 12 * 60 + 50
 
-    def test_no_conflict(self):
-        combo = (
-            self._sec("MWF", "09:00", "09:50"),
-            self._sec("MWF", "10:00", "10:50"),
+    def test_sums_time_between_classes(self):
+        stats = week_stats(
+            [
+                offering(section("1", "A1000", meeting("TR", "0930", "1050"))),
+                offering(section("2", "B1000", meeting("MWF", "1000", "1050"))),
+                offering(section("3", "C1000", meeting("TR", "1230", "1350"))),
+                offering(section("4", "D1000", meeting("W", "1300", "1450"))),
+            ]
         )
-        assert _has_conflict(combo) is False
+        assert (stats.earliest_start, stats.latest_end) == (570, 890)
+        # T and R: 10:50→12:30 (100 each); W: 10:50→13:00 (130)
+        assert (stats.minutes_between_classes, stats.longest_gap) == (330, 130)
 
-    def test_conflict(self):
-        combo = (
-            self._sec("MWF", "09:00", "09:50"),
-            self._sec("MWF", "09:30", "10:20"),
+    def test_flags_a_tight_campus_change(self):
+        main = offering(section("1", "A1000", meeting("M", "0900", "0950")))
+        hsc = offering(
+            section(
+                "2", "B1000", meeting("M", "1000", "1050", campus="Health Sciences")
+            )
         )
-        assert _has_conflict(combo) is True
-
-    def test_single_section(self):
-        assert _has_conflict((self._sec("MWF", "09:00", "09:50"),)) is False
-
-
-class TestScoreSchedule:
-    @staticmethod
-    def _sec(crn: str, days: str, start: str, end: str) -> Section:
-        return Section(
-            crn=crn,
-            course_id="X",
-            instructor="X",
-            days=days,
-            start_time=start,
-            end_time=end,
+        later = offering(
+            section(
+                "3", "C1000", meeting("M", "1300", "1350", campus="Health Sciences")
+            )
         )
+        assert week_stats([main, hsc]).tight_campus_change
+        assert not week_stats([main, later]).tight_campus_change
 
-    def test_perfect_score(self):
-        prefs = SchedulePreferences(earliest_time="09:00", latest_time="17:00")
-        sections = [self._sec("A", "MWF", "10:00", "10:50")]
-        score, warnings = _score_schedule(sections, prefs)
-        assert score == 100.0
-        assert warnings == []
-
-    def test_early_penalty(self):
-        prefs = SchedulePreferences(earliest_time="10:00", latest_time="17:00")
-        sections = [self._sec("A", "MWF", "08:00", "08:50")]
-        score, _ = _score_schedule(sections, prefs)
-        assert score < 100.0
-
-    def test_late_penalty(self):
-        prefs = SchedulePreferences(earliest_time="08:00", latest_time="15:00")
-        sections = [self._sec("A", "MWF", "16:00", "16:50")]
-        score, _ = _score_schedule(sections, prefs)
-        assert score < 100.0
-
-    def test_non_preferred_day_penalty(self):
-        prefs = SchedulePreferences(preferred_days=["M", "W", "F"])
-        sections = [self._sec("A", "TR", "10:00", "11:15")]
-        score, warnings = _score_schedule(sections, prefs)
-        assert score < 100.0
-        assert any("non-preferred" in w for w in warnings)
-
-    def test_small_gap_warning(self):
-        prefs = SchedulePreferences(min_gap_minutes=15)
-        sections = [
-            self._sec("A", "MWF", "09:00", "09:50"),
-            self._sec("B", "MWF", "09:55", "10:45"),
-        ]
-        score, warnings = _score_schedule(sections, prefs)
-        assert score < 100.0
-        assert any("only" in w for w in warnings)
-
-    def test_large_gap_warning(self):
-        prefs = SchedulePreferences(max_gap_minutes=60)
-        sections = [
-            self._sec("A", "MWF", "08:00", "08:50"),
-            self._sec("B", "MWF", "14:00", "14:50"),
-        ]
-        score, warnings = _score_schedule(sections, prefs)
-        assert score < 100.0
-        assert any("Large" in w for w in warnings)
-
-    def test_score_never_negative(self):
-        prefs = SchedulePreferences(earliest_time="18:00", latest_time="19:00")
-        sections = [self._sec("A", "MWF", "08:00", "08:50")]
-        score, _ = _score_schedule(sections, prefs)
-        assert score >= 0.0
-
-
-class TestScheduleService:
-    def test_generates_non_conflicting_schedules(self, sample_sections, default_prefs):
-        svc = ScheduleService()
-        results = svc.generate_schedules(sample_sections, default_prefs)
-        assert len(results) > 0
-        for sched in results:
-            assert not _has_conflict(tuple(sched.sections))
-
-    def test_respects_max_results(self, sample_sections, default_prefs):
-        svc = ScheduleService()
-        results = svc.generate_schedules(sample_sections, default_prefs, max_results=2)
-        assert len(results) <= 2
-
-    def test_results_sorted_by_score(self, sample_sections, default_prefs):
-        svc = ScheduleService()
-        results = svc.generate_schedules(sample_sections, default_prefs)
-        scores = [r.score for r in results]
-        assert scores == sorted(scores, reverse=True)
-
-    def test_one_section_per_course(self, sample_sections, default_prefs):
-        svc = ScheduleService()
-        results = svc.generate_schedules(sample_sections, default_prefs)
-        for sched in results:
-            crns_by_course: dict[str, set[str]] = {}
-            for s in sched.sections:
-                crns_by_course.setdefault(s.course_id, set()).add(s.crn)
-            assert all(len(crns) == 1 for crns in crns_by_course.values())
-
-    def test_keeps_every_meeting_of_a_section(self, default_prefs):
-        """A CRN with two meeting blocks is one choice, never two alternatives."""
-        svc = ScheduleService()
-        two_block_section = [
-            _meeting("7273", "CIS2168", "M", "09:00", "10:50"),
-            _meeting("7273", "CIS2168", "W", "11:00", "12:20"),
-        ]
-        results = svc.generate_schedules(two_block_section, default_prefs)
-        assert len(results) == 1
-        assert results[0].sections == two_block_section
-
-    def test_picks_each_meeting_set_together(self, default_prefs):
-        svc = ScheduleService()
-        sections = [
-            _meeting("1", "CIS2168", "M", "09:00", "10:50"),
-            _meeting("1", "CIS2168", "W", "11:00", "12:20"),
-            _meeting("2", "CIS2168", "T", "09:00", "10:50"),
-            _meeting("2", "CIS2168", "R", "11:00", "12:20"),
-        ]
-        results = svc.generate_schedules(sections, default_prefs)
-        assert len(results) == 2
-        for sched in results:
-            assert len(sched.sections) == 2
-            assert len({s.crn for s in sched.sections}) == 1
-
-    def test_schedules_lecture_and_lab_together(self, default_prefs):
-        """A lab with its own CRN is a separate component, not a lecture alternative."""
-        svc = ScheduleService()
-        sections = [
-            _meeting("41311", "CIS2107", "MWF", "10:00", "10:50", "Lecture"),
-            _meeting("41315", "CIS2107", "W", "13:00", "14:50", "Laboratory"),
-            _meeting("41317", "CIS2107", "F", "12:00", "13:50", "Laboratory"),
-        ]
-        results = svc.generate_schedules(sections, default_prefs)
-        assert len(results) == 2
-        for sched in results:
-            types = sorted(s.schedule_type for s in sched.sections)
-            assert types == ["Laboratory", "Lecture"]
-
-    def test_meetings_of_the_same_section_never_conflict(self, default_prefs):
-        svc = ScheduleService()
-        overlapping_blocks = [
-            _meeting("5", "CIS1001", "T", "09:00", "10:00"),
-            _meeting("5", "CIS1001", "T", "09:30", "10:30"),
-        ]
-        results = svc.generate_schedules(overlapping_blocks, default_prefs)
-        assert len(results) == 1
-
-    def test_all_conflicting_returns_empty(self, conflicting_sections, default_prefs):
-        svc = ScheduleService()
-        results = svc.generate_schedules(conflicting_sections, default_prefs)
-        assert results == []
-
-    def test_empty_input(self, default_prefs):
-        svc = ScheduleService()
-        assert svc.generate_schedules([], default_prefs) == []
-
-    def test_single_course_single_section(self, default_prefs):
-        svc = ScheduleService()
-        sec = Section(
-            crn="99",
-            course_id="CIS9999",
-            instructor="Solo",
-            days="MWF",
-            start_time="12:00",
-            end_time="12:50",
+    def test_flags_online_and_part_of_term_courses(self):
+        online = offering(section("1", "A1000", meeting("", None, None)))
+        half = offering(
+            section(
+                "2",
+                "B1000",
+                meeting(
+                    "MW", "1000", "1115", start_date="03/02/2027", end_date="05/04/2027"
+                ),
+            )
         )
-        results = svc.generate_schedules([sec], default_prefs)
-        assert len(results) == 1
-        assert results[0].sections == [sec]
+        stats = week_stats([online, half])
+        assert stats.online and stats.part_of_term

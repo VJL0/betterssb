@@ -389,7 +389,7 @@ export const listAttributesQueryKey = (options: Options<ListAttributesData>) =>
 /**
  * List Attributes
  *
- * Section attributes for a term, such as GenEd areas and Writing Intensive.
+ * Section attributes, such as GenEd areas and Writing Intensive.
  */
 export const listAttributesOptions = (options: Options<ListAttributesData>) =>
   queryOptions<
@@ -416,7 +416,7 @@ export const listCampusesQueryKey = (options: Options<ListCampusesData>) =>
 /**
  * List Campuses
  *
- * Campuses with sections in a term, such as Main, Center City and Japan.
+ * Campuses, such as Main, Center City and Japan. The same list for every term.
  */
 export const listCampusesOptions = (options: Options<ListCampusesData>) =>
   queryOptions<
@@ -600,7 +600,6 @@ export const getSectionQueryKey = (options: Options<GetSectionData>) =>
  * The course a CRN belongs to in a term, such as CIS 3441-702 Software Security.
  *
  * A CRN names a section only within its term, so the term is part of the path.
- * Both answers are cached for as long as the API keeps them.
  */
 export const getSectionOptions = (options: Options<GetSectionData>) =>
   queryOptions<
@@ -714,7 +713,9 @@ export const searchProfessorsOptions = (
 /**
  * Generate Schedules
  *
- * Generate non-conflicting schedules ranked by preference fit.
+ * Every conflict-free week the plan's courses allow under the rules, the
+ * best first, with why any course is left out. Sections come from Banner's
+ * class search, live seats included.
  */
 export const generateSchedulesMutation = (
   options?: Partial<Options<GenerateSchedulesData>>,

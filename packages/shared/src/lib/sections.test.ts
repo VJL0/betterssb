@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { SSBMeetingTime, SSBSection } from "../types/ssb";
 import {
-  formatBannerTime,
   isSupportScheduleType,
   meetingTimeToDays,
   primaryInstructorName,
-  ssbSectionToInternal,
 } from "./sections";
 
 const NO_DAYS = {
@@ -83,62 +81,9 @@ describe("meetingTimeToDays", () => {
   });
 });
 
-describe("formatBannerTime", () => {
-  it("adds a colon to HHMM", () => {
-    expect(formatBannerTime("0930")).toBe("09:30");
-  });
-
-  it("leaves other formats alone", () => {
-    expect(formatBannerTime("09:30")).toBe("09:30");
-  });
-});
-
 describe("primaryInstructorName", () => {
   it("falls back to TBA when no faculty is listed", () => {
     expect(primaryInstructorName(section([], { faculty: [] }))).toBe("TBA");
-  });
-});
-
-describe("ssbSectionToInternal", () => {
-  it("returns one entry per meeting block, all with the same CRN", () => {
-    const entries = ssbSectionToInternal(
-      section([
-        meeting({ monday: true }),
-        meeting({ wednesday: true, beginTime: "1100", endTime: "1220" }),
-      ]),
-    );
-    expect(entries).toHaveLength(2);
-    expect(entries.map((e) => [e.crn, e.days, e.startTime, e.endTime])).toEqual(
-      [
-        ["7273", "M", "09:00", "10:50"],
-        ["7273", "W", "11:00", "12:20"],
-      ],
-    );
-  });
-
-  it("carries the schedule type so labs are scheduled apart from lectures", () => {
-    const [entry] = ssbSectionToInternal(
-      section([meeting({ friday: true })], {
-        scheduleTypeDescription: "Laboratory",
-      }),
-    );
-    expect(entry?.scheduleType).toBe("Laboratory");
-  });
-
-  it("drops blocks with no days or no times", () => {
-    const entries = ssbSectionToInternal(
-      section([
-        meeting({ beginTime: null, endTime: null, monday: true }),
-        meeting({}),
-        meeting({ tuesday: true }),
-      ]),
-    );
-    expect(entries.map((e) => e.days)).toEqual(["T"]);
-  });
-
-  it("joins building and room into one location", () => {
-    const [entry] = ssbSectionToInternal(section([meeting({ monday: true })]));
-    expect(entry?.location).toBe("Science Education and Research Center 116");
   });
 });
 

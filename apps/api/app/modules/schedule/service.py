@@ -1,162 +1,168 @@
+"""The schedule builder, start to finish.
+
+Given a term, the courses of a plan and the student's rules, it answers with
+every conflict-free week, the best first:
+
+1. Load every section of each course from the class search, which keeps
+   Banner's answers in Redis (`app.modules.classes`).
+2. Read each section as an offering: timed blocks in minutes, the part of
+   the course it is, the seats anyone can take (`offerings.py`).
+3. Apply the rules, noting why a course is left out (`rules.py`).
+4. Rank the best weeks and count them all (`search.py`).
+5. Describe each week: days, hours, gaps, warnings (`week.py`).
+6. With no week while some day is off, find the day that, allowed, gives
+   the most.
+"""
+
 from __future__ import annotations
 
-import itertools
-from datetime import datetime
+import asyncio
+import time
+from dataclasses import dataclass
 
-from app.modules.schedule.schemas import GeneratedSchedule, SchedulePreferences, Section
+from app.modules.classes.client import ClassSearchUnavailable, SearchFilters
+from app.modules.classes.schemas import ClassSection
+from app.modules.classes.service import ClassSearchService
+from app.modules.schedule.offerings import offering
+from app.modules.schedule.rules import Course, offered, place, with_day
+from app.modules.schedule.schemas import (
+    ALL_DAYS,
+    BuiltSchedule,
+    DaySuggestion,
+    PlannedCourse,
+    ScheduleBuild,
+    ScheduleRequest,
+    ScheduleRules,
+)
+from app.modules.schedule.search import (
+    COUNT_SECONDS,
+    SEARCH_SECONDS,
+    Clock,
+    Deadline,
+    Week,
+    best,
+    count,
+    prepare,
+)
+from app.modules.schedule.week import week_stats
 
-
-def _parse_time(t: str) -> datetime:
-    return datetime.strptime(t, "%H:%M")
-
-
-def _times_overlap(a: Section, b: Section) -> bool:
-    """Return True if two sections share any day and their time ranges overlap."""
-    days_a = set(a.days.upper())
-    days_b = set(b.days.upper())
-    if not days_a & days_b:
-        return False
-
-    a_start, a_end = _parse_time(a.start_time), _parse_time(a.end_time)
-    b_start, b_end = _parse_time(b.start_time), _parse_time(b.end_time)
-    return a_start < b_end and b_start < a_end
-
-
-def _has_conflict(combo: tuple[Section, ...]) -> bool:
-    for i, a in enumerate(combo):
-        for b in combo[i + 1 :]:
-            if _times_overlap(a, b):
-                return True
-    return False
-
-
-def _group_choices(sections: list[Section]) -> list[list[list[Section]]]:
-    """Group meeting blocks into the choices a schedule makes.
-
-    Each course component (course + schedule type, so a lab is separate from
-    its lecture) is one group, and each CRN in it is one choice holding all of
-    that section's meeting blocks.
-    """
-    components: dict[tuple[str, str], dict[str, list[Section]]] = {}
-    for sec in sections:
-        by_crn = components.setdefault((sec.course_id, sec.schedule_type), {})
-        by_crn.setdefault(sec.crn, []).append(sec)
-    return [list(by_crn.values()) for by_crn in components.values()]
+# Banner's most rows per page; one page holds any course at Temple.
+BANNER_PAGE_SIZE = 500
 
 
-def _choices_conflict(choices: tuple[list[Section], ...]) -> bool:
-    """True if meetings of two different chosen sections overlap."""
-    for i, a in enumerate(choices):
-        for b in choices[i + 1 :]:
-            if any(_times_overlap(x, y) for x in a for y in b):
-                return True
-    return False
-
-
-def _sections_on_day(sections: list[Section], day: str) -> list[Section]:
-    return sorted(
-        [s for s in sections if day.upper() in s.days.upper()],
-        key=lambda s: _parse_time(s.start_time),
-    )
-
-
-def _score_schedule(
-    sections: list[Section], prefs: SchedulePreferences
-) -> tuple[float, list[str]]:
-    """Score a schedule from 0-100 based on how well it matches preferences."""
-    score = 100.0
-    warnings: list[str] = []
-
-    earliest = _parse_time(prefs.earliest_time or "08:00")
-    latest = _parse_time(prefs.latest_time or "22:00")
-    max_gap = prefs.max_gap_minutes or 120
-    min_gap = prefs.min_gap_minutes or 10
-
-    for section in sections:
-        s_start = _parse_time(section.start_time)
-        s_end = _parse_time(section.end_time)
-
-        if s_start < earliest:
-            penalty = (earliest - s_start).total_seconds() / 60
-            score -= penalty * 0.5
-            warnings.append(f"{section.crn} starts before preferred earliest time")
-
-        if s_end > latest:
-            penalty = (s_end - latest).total_seconds() / 60
-            score -= penalty * 0.5
-            warnings.append(f"{section.crn} ends after preferred latest time")
-
-    if prefs.preferred_days:
-        pref_days = {d.upper() for d in prefs.preferred_days}
-        for section in sections:
-            section_days = set(section.days.upper())
-            off_days = section_days - pref_days
-            if off_days:
-                score -= len(off_days) * 5
-                warnings.append(f"{section.crn} meets on non-preferred day(s)")
-
-    all_days = set()
-    for s in sections:
-        all_days.update(s.days.upper())
-
-    for day in all_days:
-        day_sections = _sections_on_day(sections, day)
-        for i in range(len(day_sections) - 1):
-            # Gaps inside one section (lecture then its lab block) aren't the student's choice.
-            if day_sections[i].crn == day_sections[i + 1].crn:
-                continue
-            end_curr = _parse_time(day_sections[i].end_time)
-            start_next = _parse_time(day_sections[i + 1].start_time)
-            gap_min = (start_next - end_curr).total_seconds() / 60
-
-            if gap_min < min_gap:
-                score -= 10
-                warnings.append(
-                    f"Gap between {day_sections[i].crn} and {day_sections[i + 1].crn} is only {int(gap_min)} min"
-                )
-            elif gap_min > max_gap:
-                score -= (gap_min - max_gap) * 0.1
-                warnings.append(
-                    f"Large {int(gap_min)} min gap between {day_sections[i].crn} and {day_sections[i + 1].crn}"
-                )
-
-    # A section with several meeting blocks can trip the same warning more than once.
-    return max(score, 0.0), list(dict.fromkeys(warnings))
+@dataclass(frozen=True)
+class _Loaded:
+    request: PlannedCourse
+    sections: list[ClassSection] | None
+    """None when Banner didn't answer."""
 
 
 class ScheduleService:
-    """Constraint-based schedule generator using brute-force combination search."""
+    def __init__(self, classes: ClassSearchService, clock: Clock = time.monotonic):
+        self._classes = classes
+        self._clock = clock
 
-    def generate_schedules(
-        self,
-        sections: list[Section],
-        preferences: SchedulePreferences,
-        max_results: int = 5,
-    ) -> list[GeneratedSchedule]:
-        """Generate non-conflicting schedules ranked by preference score.
+    async def build(self, request: ScheduleRequest) -> ScheduleBuild:
+        loaded = await asyncio.gather(
+            *(self._load(request.term, course) for course in request.courses)
+        )
+        # The search is CPU-bound; it runs off the event loop.
+        return await asyncio.to_thread(self._build, request, loaded)
 
-        Tries every combination that picks exactly one section per course
-        component (see `_group_choices`), discarding those with time conflicts.
-        """
-        groups = _group_choices(sections)
-        if not groups:
-            return []
-
-        results: list[GeneratedSchedule] = []
-
-        for combo in itertools.product(*groups):
-            if _choices_conflict(combo):
-                continue
-
-            meetings = [meeting for choice in combo for meeting in choice]
-            score, warnings = _score_schedule(meetings, preferences)
-            results.append(
-                GeneratedSchedule(
-                    sections=meetings,
-                    score=round(score, 2),
-                    warnings=warnings,
+    async def _sections(
+        self, term: str, subject: str, course_number: str
+    ) -> list[ClassSection] | None:
+        """Every row of a search, or None when Banner didn't answer."""
+        rows: list[ClassSection] = []
+        try:
+            while True:
+                page = await self._classes.search(
+                    SearchFilters(
+                        term=term,
+                        subject=subject,
+                        course_number=course_number,
+                        offset=len(rows),
+                        limit=BANNER_PAGE_SIZE,
+                    )
                 )
-            )
+                rows += page.sections
+                if not page.sections or len(rows) >= page.total_count:
+                    return rows
+        except ClassSearchUnavailable:
+            return None
 
-        results.sort(key=lambda s: s.score, reverse=True)
-        return results[:max_results]
+    async def _load(self, term: str, request: PlannedCourse) -> _Loaded:
+        rows = await self._sections(term, request.subject, request.course_number)
+        if rows is None:
+            return _Loaded(request, None)
+        # The search matches course numbers loosely; keep this course only.
+        course_id = f"{request.subject}{request.course_number}"
+        return _Loaded(request, [s for s in rows if s.subject_course == course_id])
+
+    def _build(self, request: ScheduleRequest, loaded: list[_Loaded]) -> ScheduleBuild:
+        courses = [
+            Course(item.request, [offering(s) for s in item.sections])
+            for item in loaded
+            if item.sections is not None
+        ]
+        rules = request.rules
+        placement = place(courses, rules)
+        search = prepare(placement.candidates)
+        weeks = best(search, request.max_results, Deadline(SEARCH_SECONDS, self._clock))
+        total, complete = count(search, Deadline(COUNT_SECONDS, self._clock))
+        return ScheduleBuild(
+            schedules=[_built(week) for week in weeks],
+            # Ranking can run out of time on a week counting then misses.
+            total=max(total, len(weeks)),
+            total_complete=complete,
+            sections=_sections(weeks),
+            notes=placement.notes,
+            offered=offered(courses),
+            nothing_to_place=placement.nothing_to_place,
+            suggestion=None
+            if weeks or placement.nothing_to_place
+            else self._day_to_allow(courses, rules),
+            unavailable=[
+                f"{item.request.subject}{item.request.course_number}"
+                for item in loaded
+                if item.sections is None
+            ],
+        )
+
+    def _day_to_allow(
+        self, courses: list[Course], rules: ScheduleRules
+    ) -> DaySuggestion | None:
+        """The day off that, allowed, gives the most weeks."""
+        days_off = [d for d in ALL_DAYS if d not in rules.days]
+        suggestion: DaySuggestion | None = None
+        for day in days_off:
+            placement = place(courses, with_day(rules, day))
+            weeks, complete = count(
+                prepare(placement.candidates),
+                Deadline(COUNT_SECONDS / len(days_off), self._clock),
+            )
+            if weeks and (not suggestion or weeks > suggestion.schedules):
+                suggestion = DaySuggestion(day=day, schedules=weeks, complete=complete)
+        return suggestion
+
+
+def _built(week: Week) -> BuiltSchedule:
+    return BuiltSchedule(
+        crns=[c.first.crn for c in week.choices],
+        alternatives={
+            c.first.crn: [o.crn for o in c.sections[1:]]
+            for c in week.choices
+            if len(c.sections) > 1
+        },
+        score=week.score,
+        full_sections=week.full,
+        stats=week_stats([c.first for c in week.choices]),
+    )
+
+
+def _sections(weeks: list[Week]) -> list[ClassSection]:
+    """Every section the weeks take or offer at the same times, once."""
+    by_crn = {
+        o.crn: o.section for week in weeks for c in week.choices for o in c.sections
+    }
+    return list(by_crn.values())

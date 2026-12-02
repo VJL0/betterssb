@@ -219,6 +219,75 @@ describe("SearchPage", () => {
     expect(await firstSection()).toContain("· 002");
   });
 
+  it("says when the seats are Banner's last answer", async () => {
+    server.use(
+      http.get(`${API}/classes/terms/:term/sections`, () =>
+        HttpResponse.json({
+          totalCount: 1,
+          fetchedAt: FETCHED_AT,
+          stale: true,
+          sections: [classSection()],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage(<SearchPage />);
+    const input = await screen.findByRole("searchbox", {
+      name: "Search courses",
+    });
+    await waitFor(() => expect(input.hasAttribute("disabled")).toBe(false));
+    await user.type(input, "CIS 2168");
+
+    expect(
+      await screen.findByText("Banner isn't responding", {}, SEARCH_TIMEOUT),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("lists a section once when it moved to the next page", async () => {
+    server.use(
+      http.get(`${API}/classes/terms/:term/sections`, ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("cursor");
+        return HttpResponse.json({
+          totalCount: 2,
+          fetchedAt: FETCHED_AT,
+          sections: cursor
+            ? [
+                classSection(),
+                classSection({
+                  courseReferenceNumber: "41208",
+                  sequenceNumber: "002",
+                }),
+              ]
+            : [classSection()],
+          nextCursor: cursor ? null : "page-2",
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(<SearchPage />);
+    const input = await screen.findByRole("searchbox", {
+      name: "Search courses",
+    });
+    await waitFor(() => expect(input.hasAttribute("disabled")).toBe(false));
+    await user.type(input, "CIS 2168");
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: "Load 1 more" },
+        SEARCH_TIMEOUT,
+      ),
+    );
+
+    const addButtons = (crn: string) =>
+      screen.getAllByRole("button", { name: new RegExp(`\\(CRN ${crn}\\)`) })
+        .length;
+    await waitFor(() => expect(addButtons("41208")).toBeGreaterThan(0));
+    expect(addButtons(classSection().courseReferenceNumber)).toBe(
+      addButtons("41208"),
+    );
+  });
+
   it("has no accessibility violations with results", async () => {
     const user = userEvent.setup();
     const { container } = renderPage(<SearchPage />);

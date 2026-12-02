@@ -4,12 +4,20 @@ import type { CourseColor } from "@workspace/shared/lib/course-colors";
 import {
   DAY_NAMES,
   WEEKDAYS,
+  WEEK_DAYS,
   type WeekDay,
 } from "@workspace/shared/lib/meeting-times";
 import { Card } from "@workspace/ui/components/card";
 import { Button } from "@workspace/ui/components/button";
 import { CourseDot } from "@workspace/ui/components/course-badge";
-import { Field, FieldLegend, FieldSet } from "@workspace/ui/components/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@workspace/ui/components/field";
 import {
   Select,
   SelectContent,
@@ -17,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
+import { Switch } from "@workspace/ui/components/switch";
 import {
   ToggleGroup,
   ToggleGroupItem,
@@ -29,12 +38,19 @@ import {
   type PlanCourse,
   type RankBy,
   type ScheduleRules,
+  type SeatRule,
 } from "./schedule-options";
+import type { Offered } from "@workspace/api-client";
 
 const RANK_LABEL: Record<RankBy, string> = {
   best: "Best",
   rating: "Rating",
   fewerDays: "Fewer days",
+};
+
+const SEAT_LABEL: Record<SeatRule, string> = {
+  waitlist: "With waitlists",
+  open: "Open now",
 };
 
 interface ScheduleRulesProps {
@@ -46,6 +62,8 @@ interface ScheduleRulesProps {
   notes: ReadonlyMap<string, string>;
   /** False while instructor ratings are still loading, when ranking by them can't work. */
   ratingsReady: boolean;
+  /** What the courses' sections offer: their campuses and days. */
+  offered: Offered;
 }
 
 export function ScheduleRulesCard({
@@ -55,14 +73,22 @@ export function ScheduleRulesCard({
   colorFor,
   notes,
   ratingsReady,
+  offered,
 }: ScheduleRulesProps) {
   const ids = useId();
   const set = (patch: Partial<ScheduleRules>) =>
     onChange({ ...rules, ...patch });
+  // Weekend days show only when a section meets then; hidden ones keep their setting.
+  const shownDays = WEEK_DAYS.filter(
+    (d) => WEEKDAYS.includes(d) || offered.days.includes(d),
+  );
   const isDefault =
     rules.days.length === DEFAULT_RULES.days.length &&
     rules.startAfter === null &&
     rules.endBefore === null &&
+    rules.seats === DEFAULT_RULES.seats &&
+    rules.campus === DEFAULT_RULES.campus &&
+    rules.online === DEFAULT_RULES.online &&
     Object.values(rules.modes).every((m) => m === "any");
 
   return (
@@ -91,15 +117,19 @@ export function ScheduleRulesCard({
           multiple
           variant="outline"
           spacing={1}
-          value={rules.days}
+          value={rules.days.filter((d) => shownDays.includes(d))}
           onValueChange={(days) =>
             set({
-              days: WEEKDAYS.filter((d) => (days as WeekDay[]).includes(d)),
+              days: WEEK_DAYS.filter((d) =>
+                shownDays.includes(d)
+                  ? (days as WeekDay[]).includes(d)
+                  : rules.days.includes(d),
+              ),
             })
           }
           className="w-full"
         >
-          {WEEKDAYS.map((day) => (
+          {shownDays.map((day) => (
             <ToggleGroupItem
               key={day}
               value={day}
@@ -132,6 +162,58 @@ export function ScheduleRulesCard({
           />
         </Field>
       </div>
+
+      <FieldSet>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <FieldLegend variant="label" className="mb-0">
+            Seats
+          </FieldLegend>
+          <ToggleGroup
+            variant="outline"
+            spacing={0}
+            value={[rules.seats]}
+            onValueChange={(value) => {
+              const picked = value[0] as SeatRule | undefined;
+              if (picked) set({ seats: picked });
+            }}
+          >
+            {(Object.keys(SEAT_LABEL) as SeatRule[]).map((seats) => (
+              <ToggleGroupItem
+                key={seats}
+                value={seats}
+                size="sm"
+                className={PRESSED_FILTER_CLASS}
+              >
+                {SEAT_LABEL[seats]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+      </FieldSet>
+
+      <Field orientation="horizontal" className="justify-between">
+        <FieldLabel htmlFor={`${ids}-campus`}>Campus</FieldLabel>
+        <CampusSelect
+          id={`${ids}-campus`}
+          value={rules.campus}
+          campuses={offered.campuses}
+          onChange={(campus) => set({ campus })}
+        />
+      </Field>
+
+      <Field orientation="horizontal">
+        <FieldContent>
+          <FieldLabel htmlFor={`${ids}-online`}>Online sections</FieldLabel>
+          <FieldDescription className="text-xs">
+            Also try sections with no set meeting time.
+          </FieldDescription>
+        </FieldContent>
+        <Switch
+          id={`${ids}-online`}
+          checked={rules.online}
+          onCheckedChange={(online) => set({ online })}
+        />
+      </Field>
 
       <FieldSet>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -180,6 +262,47 @@ export function ScheduleRulesCard({
         </ul>
       </FieldSet>
     </Card>
+  );
+}
+
+const ANY_CAMPUS = "any";
+
+function CampusSelect({
+  id,
+  value,
+  campuses,
+  onChange,
+}: {
+  id: string;
+  value: string | null;
+  campuses: readonly string[];
+  onChange: (campus: string | null) => void;
+}) {
+  // The chosen campus stays listed even when no course has a section there.
+  const names = [...new Set([...(value ? [value] : []), ...campuses])].sort();
+  const items = [
+    { value: ANY_CAMPUS, label: "Any campus" },
+    ...names.map((name) => ({ value: name, label: name })),
+  ];
+  return (
+    <Select
+      items={items}
+      value={value ?? ANY_CAMPUS}
+      onValueChange={(picked) =>
+        onChange(!picked || picked === ANY_CAMPUS ? null : (picked as string))
+      }
+    >
+      <SelectTrigger id={id} size="sm" className="max-w-36 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 

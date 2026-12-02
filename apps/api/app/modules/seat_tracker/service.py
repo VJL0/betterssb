@@ -23,7 +23,6 @@ from app.modules.auth.models import User
 from app.modules.classes.section_client import (
     BannerSectionClient,
     Enrollment,
-    SectionNotFound,
     SectionUnavailable,
 )
 from app.modules.seat_tracker.mailer import Email, Mailer, MailError
@@ -133,15 +132,14 @@ async def check_watches(
         )
     )
     sections = sorted({(watch.term, watch.crn) for watch in watches})
-    readings = dict(
-        zip(
-            sections,
-            await asyncio.gather(
-                *(_read_enrollment(banner, term, crn) for term, crn in sections)
-            ),
-            strict=True,
-        )
-    )
+    crns_by_term: dict[str, list[str]] = {}
+    for term, crn in sections:
+        crns_by_term.setdefault(term, []).append(crn)
+    readings: dict[tuple[str, str], Enrollment | None] = {}
+    for term_readings in await asyncio.gather(
+        *(_read_enrollments(banner, term, crns) for term, crns in crns_by_term.items())
+    ):
+        readings.update(term_readings)
 
     now = datetime.now(UTC)
     emailed = 0
@@ -188,15 +186,19 @@ def opening_email(
     )
 
 
-async def _read_enrollment(
-    banner: BannerSectionClient, term: str, crn: str
-) -> Enrollment | None:
+async def _read_enrollments(
+    banner: BannerSectionClient, term: str, crns: list[str]
+) -> dict[tuple[str, str], Enrollment | None]:
     """None when Banner fails or no longer has the section, which leaves the
     watch's last counts in place."""
     try:
-        return (await banner.section(term, crn)).enrollment
-    except SectionUnavailable, SectionNotFound:
-        return None
+        found = await banner.sections(term, crns)
+    except SectionUnavailable:
+        found = {}
+    return {
+        (term, crn): section.enrollment if (section := found.get(crn)) else None
+        for crn in crns
+    }
 
 
 def _record(watch: SeatWatch, enrollment: Enrollment, checked_at: datetime) -> None:

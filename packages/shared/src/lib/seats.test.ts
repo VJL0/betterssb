@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { seatStatus, type SeatCounts } from "./seats";
+import { seatStatus, seatsForAnyone, type SeatCounts } from "./seats";
 
 function counts(overrides: Partial<SeatCounts>): SeatCounts {
   return {
@@ -57,5 +57,31 @@ describe("seatStatus", () => {
     const status = seatStatus(counts({ seatsAvailable: -3, waitAvailable: 0 }));
     expect(status.tone).toBe("muted");
     expect(status.enrolled).toBe(40);
+  });
+
+  it("counts only seats anyone can take, leaving out reserved ones", () => {
+    // ACCT 3512 in Spring 2027: 17 open, 6 held for certain students.
+    expect(
+      seatStatus(counts({ seatsAvailable: 17, reservedSeatsAvailable: 6 })),
+    ).toMatchObject({ tone: "success", label: "11 open" });
+    expect(
+      seatStatus(counts({ seatsAvailable: 4, reservedSeatsAvailable: 4 })),
+    ).toMatchObject({ tone: "warning", label: "4 reserved" });
+  });
+
+  it("reads a section the department closed as closed, seats or not", () => {
+    expect(
+      seatStatus(counts({ seatsAvailable: 1, openSection: false })).label,
+    ).toBe("Closed");
+  });
+});
+
+describe("seatsForAnyone", () => {
+  it("takes out reserved seats and closes a closed section", () => {
+    expect(
+      seatsForAnyone({ seatsAvailable: 17, reservedSeatsAvailable: 6 }),
+    ).toBe(11);
+    expect(seatsForAnyone({ seatsAvailable: 1, openSection: false })).toBe(0);
+    expect(seatsForAnyone({ seatsAvailable: -2 })).toBe(-2);
   });
 });

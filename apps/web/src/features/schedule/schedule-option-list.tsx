@@ -3,7 +3,6 @@ import type { CourseColor } from "@workspace/shared/lib/course-colors";
 import {
   MINUTES_PER_HOUR,
   WEEKDAYS,
-  parseClockTime,
   parseDays,
 } from "@workspace/shared/lib/meeting-times";
 import { Card } from "@workspace/ui/components/card";
@@ -56,12 +55,10 @@ function Thumbnail({
           key={day}
           className="relative rounded-sm bg-sidebar ring-1 ring-border ring-inset"
         >
-          {option.meetings
-            .filter((m) => parseDays(m.days).includes(day))
-            .map((m, i) => {
-              const start = parseClockTime(m.startTime);
-              const end = parseClockTime(m.endTime);
-              const color = colorFor(m.courseId);
+          {option.blocks
+            .filter((b) => parseDays(b.days).includes(day))
+            .map((b, i) => {
+              const color = colorFor(b.courseId);
               return (
                 <span
                   key={i}
@@ -70,8 +67,8 @@ function Thumbnail({
                     color ? courseBackgroundClass(color) : "bg-foreground/40",
                   )}
                   style={{
-                    top: percent(start),
-                    height: `calc(${percent(end)} - ${percent(start)})`,
+                    top: percent(b.start),
+                    height: `calc(${percent(b.end)} - ${percent(b.start)})`,
                   }}
                 />
               );

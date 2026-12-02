@@ -140,7 +140,7 @@ describe("ssb-api from the background", () => {
       ],
       "/classRegistration/getTerms": [
         Response.json(TERMS),
-        new Response("", { status: 403 }),
+        stoppedRedirect(),
         Response.json(TERMS),
       ],
     });

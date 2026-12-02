@@ -70,7 +70,6 @@ _CHOOSE_CREDITS_RE = re.compile(
 _NOTE_PREFIX = "note"
 # A header row can carry the list's total: "Total Credits for the BSArch in Architecture: 123".
 _TOTAL_PREFIX = "total"
-_HONORS = "honors"
 _OR = "or"
 _AND = "&"
 _INDENTED = "blockindent"
@@ -182,10 +181,7 @@ def _row_option(row: _Row) -> CourseOption:
         course.attributes.extend(
             a for a in row.attributes if a not in course.attributes
         )
-    return CourseOption(
-        courses=courses,
-        is_honors_variant=any(_HONORS in t.lower() for t in titles),
-    )
+    return CourseOption(courses=courses)
 
 
 def _credits(value: str) -> float | None:
@@ -495,9 +491,6 @@ def _plan_options(code_cell: Tag, title_cell: Tag | None) -> list[CourseOption]:
     for i, links in enumerate(groups):
         title = titles[min(i, len(titles) - 1)]
         options.append(
-            CourseOption(
-                courses=[_course_ref(link, title, "") for link in links],
-                is_honors_variant=_HONORS in title.lower(),
-            )
+            CourseOption(courses=[_course_ref(link, title, "") for link in links])
         )
     return options

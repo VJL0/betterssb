@@ -18,7 +18,8 @@ export function createQueryClient(): QueryClient {
       queries: {
         retry: shouldRetry,
         staleTime: DEFAULT_STALE_MS,
-        // Each refetch is a Banner session; refresh is explicit instead.
+        // Extension queries are signed-in Banner calls each time, so refresh
+        // is explicit; section searches, which the API caches, opt back in.
         refetchOnWindowFocus: false,
       },
       mutations: { retry: false },

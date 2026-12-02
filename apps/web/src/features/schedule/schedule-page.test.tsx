@@ -7,12 +7,14 @@ import {
   emptyPlan,
   plannedSectionFrom,
 } from "@workspace/shared/lib/plan";
-import { ssbSectionToInternal } from "@workspace/shared/lib/sections";
 import { axeViolations } from "@workspace/ui/test/axe";
-import type { GenerateRequest } from "@workspace/api-client";
+import type {
+  BuiltSchedule,
+  ScheduleBuild,
+  ScheduleRequest,
+} from "@workspace/api-client";
 import {
   API,
-  FETCHED_AT,
   http,
   HttpResponse,
   problemResponse,
@@ -41,56 +43,94 @@ const sys001 = classSection({
 });
 const ALL = [ds001, ds002, sys001];
 
-const GENERATED = [
-  {
-    sections: [ds001, sys001].flatMap(ssbSectionToInternal),
-    score: 92,
-    warnings: [],
-  },
-  {
-    sections: [ds002, sys001].flatMap(ssbSectionToInternal),
-    score: 88,
-    warnings: [],
-  },
-];
-/** Every section of the planned courses: what the page must send to generate. */
-const ALL_CRNS = new Set(ALL.map((s) => s.courseReferenceNumber));
+const STATS: BuiltSchedule["stats"] = {
+  daysOnCampus: ["M", "T", "W", "R"],
+  daysWithClasses: ["M", "T", "W", "R"],
+  earliestStart: 570,
+  latestEnd: 1050,
+  minutesBetweenClasses: 0,
+  longestGap: 0,
+  online: false,
+  partOfTerm: false,
+  tightCampusChange: false,
+};
+
+function week(crns: string[], score: number): BuiltSchedule {
+  return { crns, alternatives: {}, score, fullSections: 0, stats: STATS };
+}
+
+function answer(overrides: Partial<ScheduleBuild> = {}): ScheduleBuild {
+  const schedules = overrides.schedules ?? [
+    week(["41207", "41311"], 92),
+    week(["41208", "41311"], 88),
+  ];
+  return {
+    schedules,
+    total: schedules.length,
+    totalComplete: true,
+    sections: ALL,
+    notes: {},
+    offered: {
+      campuses: ["Main"],
+      days: ["M", "T", "W", "R", "F"],
+    },
+    nothingToPlace: false,
+    suggestion: null,
+    unavailable: [],
+    ...overrides,
+  };
+}
 
 let generationFails = false;
 
-function sendsEveryPlannedSection(body: GenerateRequest): boolean {
-  const sent = new Set(body.sections.map((m) => m.crn));
+/** The planned courses and their planned sections, as the page must send them. */
+function asksForThePlan(body: ScheduleRequest): boolean {
   return (
-    sent.size === ALL_CRNS.size && [...sent].every((crn) => ALL_CRNS.has(crn))
+    body.term === "202703" &&
+    JSON.stringify(body.courses) ===
+      JSON.stringify([
+        {
+          subject: "CIS",
+          courseNumber: "2107",
+          plannedCrns: ["41311"],
+          onlyPlanned: false,
+        },
+        {
+          subject: "CIS",
+          courseNumber: "2168",
+          plannedCrns: ["41207"],
+          onlyPlanned: false,
+        },
+      ])
   );
 }
 
-// Schedules come back only when the page sends every section of the planned
-// courses, so "Schedule 1 of 2" on screen shows the request was right.
+// Schedules come back only when the page asks for the plan's courses, so
+// "Schedule 1 of 2" on screen shows the request was right. With Monday off,
+// the API answers as it would: no week, and Monday to allow.
 beforeEach(() => {
   vi.spyOn(toast, "success");
   generationFails = false;
   server.use(
-    http.get(`${API}/classes/terms/:term/sections`, ({ request }) => {
-      const courseNumber = new URL(request.url).searchParams.get(
-        "courseNumber",
-      );
-      return HttpResponse.json({
-        totalCount: 0,
-        fetchedAt: FETCHED_AT,
-        sections: ALL.filter((s) => s.courseNumber === courseNumber),
-      });
-    }),
-    http.post<never, GenerateRequest>(
+    http.post<never, ScheduleRequest>(
       `${API}/schedules\\:generate`,
       async ({ request }) => {
         if (generationFails) {
           return problemResponse(503, "The schedule service timed out.");
         }
         const body = await request.json();
-        return HttpResponse.json({
-          schedules: sendsEveryPlannedSection(body) ? GENERATED : [],
-        });
+        if (!asksForThePlan(body))
+          return HttpResponse.json(answer({ schedules: [] }));
+        if (!body.rules?.days?.includes("M")) {
+          return HttpResponse.json(
+            answer({
+              schedules: [],
+              notes: { CIS2107: "No section fits these days" },
+              suggestion: { day: "M", schedules: 2, complete: true },
+            }),
+          );
+        }
+        return HttpResponse.json(answer());
       },
     ),
   );
@@ -123,7 +163,7 @@ describe("SchedulePage", () => {
     ).toBe("/search");
   });
 
-  it("builds schedules from every section of the planned courses", async () => {
+  it("builds schedules from the planned courses", async () => {
     await renderWithPlan();
     expect(await screen.findByText("Schedule 1 of 2")).toBeTruthy();
     expect(
@@ -164,6 +204,8 @@ describe("SchedulePage", () => {
     await user.click(screen.getByRole("button", { name: "Monday" }));
     expect(await screen.findByText("No conflict-free schedule")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow Mondays" })).toBeTruthy();
+    expect(screen.getByText(/Allowing Mondays gives 2 schedules/)).toBeTruthy();
+    expect(screen.getByText("No section fits these days")).toBeTruthy();
   });
 
   it("keeps the last schedules when the service fails", async () => {
@@ -172,7 +214,7 @@ describe("SchedulePage", () => {
     await screen.findByText("Schedule 1 of 2");
     generationFails = true;
     await user.click(screen.getByRole("button", { name: "Friday" }));
-    expect(await screen.findByText("Couldn't generate schedules")).toBeTruthy();
+    expect(await screen.findByText("Couldn't build schedules")).toBeTruthy();
     expect(screen.getByText(/Your last 2 schedules from/)).toBeTruthy();
     expect(screen.getByText("Schedule 1 of 2")).toBeTruthy();
   });

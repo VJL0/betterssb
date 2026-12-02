@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 TEMPLE_SSB_BASE_URL = "https://prd-xereg.temple.edu/StudentRegistrationSsb/ssb"
 REQUEST_TIMEOUT_SECONDS = 15.0
-USER_AGENT = "BetterSSB/0.1 (read-only class search)"
 # Banner is shared with every student at Temple; cap what one API process sends it.
 MAX_CONCURRENT_REQUESTS = 5
 LOOKUP_PAGE_SIZE = 500
@@ -62,8 +61,10 @@ class SearchFilters:
     limit: int = 50
 
     def as_params(self, instructor_codes: list[str] | None = None) -> dict[str, str]:
-        return {
-            "txt_term": self.term,
+        """Only what Banner needs (reverse-engineering/guest-requests): no empty filters,
+        no sort (its order is the same without one), and no `pageOffset` on the
+        first page."""
+        filters = {
             "txt_subject": self.subject,
             "txt_courseNumber": self.course_number,
             "txt_keywordlike": self.keyword,
@@ -73,12 +74,13 @@ class SearchFilters:
             "txt_partOfTerm": ",".join(self.parts_of_term),
             **self._course_number_range(),
             "txt_instructor": ",".join(instructor_codes or []),
-            "startDatepicker": "",
-            "endDatepicker": "",
-            "pageOffset": str(self.offset),
+        }
+        page = {"pageOffset": str(self.offset)} if self.offset else {}
+        return {
+            "txt_term": self.term,
+            **{key: value for key, value in filters.items() if value},
+            **page,
             "pageMaxSize": str(self.limit),
-            "sortColumn": "subjectDescription",
-            "sortDirection": "asc",
         }
 
     def _course_number_range(self) -> dict[str, str]:
@@ -134,37 +136,37 @@ class BannerClassSearchClient:
             base_url=self._base_url,
             timeout=REQUEST_TIMEOUT_SECONDS,
             transport=self._transport,
-            headers={"User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest"},
         )
 
     async def get_terms(self, max_terms: int) -> list[dict[str, Any]]:
-        params = {"searchTerm": "", "offset": "1", "max": str(max_terms)}
+        params = {"offset": "1", "max": str(max_terms)}
         return _expect_list(await self._get("/classSearch/getTerms", params))
 
-    async def get_subjects(self, term: str, query: str = "") -> list[dict[str, Any]]:
+    async def get_subjects(self, term: str) -> list[dict[str, Any]]:
         return _expect_list(
-            await self._get("/classSearch/get_subject", _lookup_params(term, query))
+            await self._get("/classSearch/get_subject", _paged_lookup_params(term))
         )
 
-    async def get_lookup(self, lookup: str, term: str) -> list[dict[str, Any]]:
-        """One of the class search's code lists, such as `attribute` or `campus`."""
+    async def get_lookup(self, lookup: str) -> list[dict[str, Any]]:
+        """`attribute` or `campus`: the same list for every term, so no parameters."""
+        return _expect_list(await self._get(f"/classSearch/get_{lookup}", {}))
+
+    async def get_parts_of_term(self, term: str) -> list[dict[str, Any]]:
         return _expect_list(
-            await self._get(f"/classSearch/get_{lookup}", _lookup_params(term))
+            await self._get("/classSearch/get_partOfTerm", {"term": term})
         )
 
     async def search(self, filters: SearchFilters) -> dict[str, Any]:
         async with _banner_slots, self._session() as session:
             try:
                 selected = await session.post(
-                    "/term/search",
-                    params={"mode": "search"},
-                    data={"term": filters.term},
+                    "/term/search", data={"term": filters.term}
                 )
                 selected.raise_for_status()
                 instructor_codes = None
                 if filters.instructor:
                     instructor_codes = await _instructor_codes(session, filters)
-                    # No codes would send an empty filter, which matches every section.
+                    # No codes means no instructor filter, which matches every section.
                     if not instructor_codes:
                         return _EMPTY_SEARCH
                 response = await session.get(
@@ -193,13 +195,9 @@ class BannerClassSearchClient:
                 raise ClassSearchUnavailable from exc
 
 
-def _lookup_params(term: str, query: str = "") -> dict[str, str]:
-    return {
-        "searchTerm": query,
-        "term": term,
-        "offset": "1",
-        "max": str(LOOKUP_PAGE_SIZE),
-    }
+def _paged_lookup_params(term: str) -> dict[str, str]:
+    """The subject and instructor lookups fail without `offset` and `max`."""
+    return {"term": term, "offset": "1", "max": str(LOOKUP_PAGE_SIZE)}
 
 
 async def _instructor_codes(
@@ -212,7 +210,10 @@ async def _instructor_codes(
     # The lookup matches one fragment of a full name ("hamid", not "nahed hamid").
     response = await session.get(
         "/classSearch/get_instructor",
-        params=_lookup_params(filters.term, max(words, key=len)),
+        params={
+            **_paged_lookup_params(filters.term),
+            "searchTerm": max(words, key=len),
+        },
     )
     response.raise_for_status()
     return _matching_instructor_codes(words, _expect_list(response.json()))

@@ -45,7 +45,7 @@ interface SelectedScheduleProps {
   options: readonly ScheduleOption[];
   /** The option's sections, as the plan would keep them. */
   sections: readonly PlannedSection[];
-  /** Planned sections the generator couldn't place (online, no set time). */
+  /** Planned sections of courses the schedule leaves out, which stay in the plan. */
   unplacedSections: readonly PlannedSection[];
   credits: number;
   plan: TermPlan;
@@ -108,7 +108,7 @@ export function SelectedSchedule({
   ratingsLoading,
 }: SelectedScheduleProps) {
   const count = options.length;
-  const unscheduled = unscheduledSections(unplacedSections);
+  const unscheduled = unscheduledSections([...sections, ...unplacedSections]);
   const blocks = sectionBlocks(sections, plan, { ratingFor });
 
   return (

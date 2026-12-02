@@ -248,7 +248,8 @@ outlive. It takes the `X-Synchronizer-Token` from a rendered page
 (`/ssb/term/termSelection?mode=registration`, then
 `/ssb/classRegistration/classRegistration` after `term/search`; never `/ssb/registration`,
 which ends the session, see anomaly 1), and treats a
-redirect or a 401/403 as signed out, after one retry with a fresh token.
+redirect as signed out, after one retry with a fresh token. No capture has a 401 or
+403: a signed-out request is always a 302 to fim.temple.edu.
 
 The `classRegistration/*` endpoints (`getPlans`,
 `addCRNRegistrationItems`, `submitRegistration/batch`) answer only after the session has

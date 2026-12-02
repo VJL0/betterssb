@@ -16,47 +16,7 @@ from app.modules.degree.schemas import (
     SuggestedPlan,
 )
 from app.modules.rmp.schemas import RMPRating
-from app.modules.schedule.schemas import (
-    Course,
-    GeneratedSchedule,
-    Professor,
-    SchedulePreferences,
-    Section,
-)
 from app.modules.transcript.schemas import TranscriptCourse
-
-
-class TestCourseModels:
-    def test_course_creation(self):
-        c = Course(
-            id="CIS1068",
-            subject="CIS",
-            course_number="1068",
-            title="Program Design",
-            credits=4.0,
-        )
-        assert c.subject == "CIS"
-        assert c.credits == 4.0
-        assert c.description == ""
-
-    def test_section_defaults(self):
-        s = Section(
-            crn="10001",
-            course_id="CIS1068",
-            instructor="Smith",
-            days="MWF",
-            start_time="09:00",
-            end_time="09:50",
-        )
-        assert s.seats_available == 0
-        assert s.location == ""
-        assert s.term == ""
-
-    def test_professor_optional_rmp_id(self):
-        p = Professor(name="John Smith")
-        assert p.rmp_id is None
-        p2 = Professor(name="Jane Doe", rmp_id="abc123")
-        assert p2.rmp_id == "abc123"
 
 
 class TestRMPRating:
@@ -84,29 +44,6 @@ class TestRMPRating:
         )
         assert len(r.top_tags) == 2
         assert r.department == "CIS"
-
-
-class TestScheduleModels:
-    def test_preferences_defaults(self):
-        p = SchedulePreferences()
-        assert p.earliest_time == "08:00"
-        assert p.latest_time == "22:00"
-        assert p.max_gap_minutes == 120
-        assert p.min_gap_minutes == 10
-        assert p.preferred_days is None
-
-    def test_generated_schedule(self):
-        sec = Section(
-            crn="10001",
-            course_id="CIS1068",
-            instructor="X",
-            days="MWF",
-            start_time="09:00",
-            end_time="09:50",
-        )
-        gs = GeneratedSchedule(sections=[sec], score=95.0)
-        assert len(gs.sections) == 1
-        assert gs.warnings == []
 
 
 class TestTranscriptModels:

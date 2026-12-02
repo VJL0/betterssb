@@ -243,6 +243,7 @@ export const handlers = [
         totalCount: 0,
         sections: [],
         fetchedAt: FETCHED_AT,
+        stale: false,
         nextCursor: null,
       }),
   ),
@@ -285,7 +286,18 @@ export const handlers = [
   ),
   http.post<never, never, GenerateSchedulesResponse>(
     `${API}/schedules\\:generate`,
-    () => HttpResponse.json({ schedules: [] }),
+    () =>
+      HttpResponse.json({
+        schedules: [],
+        total: 0,
+        totalComplete: true,
+        sections: [],
+        notes: {},
+        offered: { campuses: [], days: [] },
+        nothingToPlace: true,
+        suggestion: null,
+        unavailable: [],
+      }),
   ),
   http.post<never, never, ParseTranscriptPdfResponse>(
     `${API}/transcripts\\:parse`,

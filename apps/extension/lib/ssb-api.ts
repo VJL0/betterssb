@@ -17,7 +17,7 @@ import type {
 } from "@workspace/shared/types/ssb";
 import type { ExecuteRegistrationResult } from "@workspace/shared/lib/auto-reg-batch-result";
 import { BANNER_ORIGIN } from "@/lib/temple-urls";
-import { loggedFetch } from "@/lib/logged-fetch";
+import { isSignedOutAnswer, signedInFetch } from "@/lib/signed-in-fetch";
 
 const SSB_BASE = `${BANNER_ORIGIN}/StudentRegistrationSsb/ssb`;
 /**
@@ -30,7 +30,6 @@ const TOKEN_PAGE = "/term/termSelection?mode=registration";
 const CLASS_REGISTRATION_PAGE = "/classRegistration/classRegistration";
 const SYNC_TOKEN =
   /name\s*=\s*"synchronizerToken"\s+content\s*=\s*"([0-9a-f-]{36})"/;
-const SIGNED_OUT_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 
 /**
  * Banner wouldn't open registration for the term (no registration time yet, holds),
@@ -59,20 +58,9 @@ export class BannerSignedOutError extends Error {
 let _syncToken: string | null = null;
 let _uniqueSessionId: string | null = null;
 
-/**
- * Sends a request with the student's Banner cookies. Redirects aren't
- * followed: Banner only redirects a signed-out session, to Temple's sign-in.
- */
-async function bannerFetch(path: string, init: RequestInit = {}) {
-  const res = await loggedFetch(`${SSB_BASE}${path}`, {
-    ...init,
-    credentials: "include",
-    redirect: "manual",
-    cache: "no-store",
-  });
-  if (res.type === "opaqueredirect" || SIGNED_OUT_STATUSES.has(res.status)) {
-    throw new BannerSignedOutError();
-  }
+async function bannerFetch(path: string, init?: RequestInit) {
+  const res = await signedInFetch(`${SSB_BASE}${path}`, init);
+  if (isSignedOutAnswer(res)) throw new BannerSignedOutError();
   return res;
 }
 
@@ -129,11 +117,8 @@ async function ssbGet<T>(
   path: string,
   params: Record<string, string> = {},
 ): Promise<T> {
-  const query = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== "") query.set(k, v);
-  }
-  query.set("_", cacheBuster());
+  // Empty values included, as Banner's own pages send them (`searchTerm=`).
+  const query = new URLSearchParams({ ...params, _: cacheBuster() });
 
   return withFreshToken(async () => {
     const res = await bannerFetch(`${path}?${query}`, {
@@ -160,8 +145,7 @@ async function ssbPost<T>(
       body: new URLSearchParams(body).toString(),
     });
     if (!res.ok) throw new Error(`SSB POST ${path} failed: ${res.status}`);
-    // Banner labels some JSON answers text/html, so it's parsed from the text.
-    return JSON.parse(await res.text());
+    return res.json();
   });
 }
 
