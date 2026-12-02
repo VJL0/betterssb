@@ -55,26 +55,22 @@ import {
   DEFAULT_RULES,
   buildOptions,
   calendarMeetings,
-  combinationCount,
-  dayToAllow,
-  offeredBy,
-  placeCourses,
   planCourses,
+  scheduleCrns,
+  scheduleRequest,
   scheduleSlots,
   seatRisks,
-  type Placement,
   type SlotPicks,
   type ScheduleRules,
 } from "./schedule-options";
 import { ScheduleRulesCard } from "./schedule-rules";
 import { ScheduleSectionsTable } from "./schedule-sections-table";
 import { SelectedSchedule, type ScheduleView } from "./selected-schedule";
-import { useCourseSections } from "./use-course-sections";
 import {
-  MAX_SCHEDULES,
-  useGeneratedSchedules,
-  type GeneratedSchedules,
-} from "./use-generated-schedules";
+  useScheduleBuild,
+  type ScheduleBuildState,
+} from "./use-schedule-build";
+import type { DaySuggestion, Offered } from "@workspace/api-client";
 
 const ELAPSED_TICK_MS = 100;
 const MS_PER_SECOND = 1000;
@@ -140,31 +136,37 @@ function ScheduleBuilder({ term }: { term: Term }) {
   const planState = usePlan(term.code, term.name);
   const { plan } = planState;
   const courses = planCourses(plan);
-  const loaded = useCourseSections(term.code, courses);
   const [rules, setRules] = useState<ScheduleRules>(DEFAULT_RULES);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [picks, setPicks] = useState<SlotPicks>({});
   const [view, setView] = useState<ScheduleView>("week");
 
-  const ready = loaded.status === "ready";
-  const placement = placeCourses(
-    courses,
-    loaded.sectionsByCourse,
-    rules,
-    ready,
-  );
-  const { meetings } = placement;
-  const generated = useGeneratedSchedules(meetings, placement.widened);
-
-  const allSections = [...loaded.sectionsByCourse.values()].flat();
+  const built = useScheduleBuild(scheduleRequest(term.code, courses, rules));
+  const stale = built.status === "error";
+  const shown = stale
+    ? (built.last?.build ?? null)
+    : built.status === "ready"
+      ? built.build
+      : null;
+  const schedules = shown?.schedules ?? [];
   const sectionsByCrn = new Map(
-    allSections.map((s) => [s.courseReferenceNumber, s]),
+    (shown?.sections ?? []).map((s) => [s.courseReferenceNumber, s]),
   );
-  const ratings = useRatings(allSections.map(primaryInstructorName));
-
-  const stale = generated.status === "error";
+  // The last answer, kept while a new one loads, so the rules keep their notes.
+  const notes = new Map(Object.entries(built.build?.notes ?? {}));
+  const unavailable = courses.filter(
+    (c) =>
+      built.status === "ready" && built.build?.unavailable.includes(c.courseId),
+  );
+  // Only the instructors these weeks show or average, not every section's.
+  const ratings = useRatings(
+    scheduleCrns(schedules).flatMap((crn) => {
+      const section = sectionsByCrn.get(crn);
+      return section ? [primaryInstructorName(section)] : [];
+    }),
+  );
   const options = buildOptions(
-    stale ? (generated.last?.schedules ?? []) : generated.schedules,
+    schedules,
     sectionsByCrn,
     ratings.byName,
     rules.rankBy,
@@ -264,7 +266,7 @@ function ScheduleBuilder({ term }: { term: Term }) {
   return (
     <>
       <PageHeading
-        subtitle={`${subtitle} · ${foundText(generated, options.length, loaded.status)}`}
+        subtitle={`${subtitle} · ${foundText(built, options.length)}`}
       >
         <Button
           variant="outline"
@@ -285,19 +287,19 @@ function ScheduleBuilder({ term }: { term: Term }) {
         </Button>
       </PageHeading>
 
-      {loaded.status === "ready" && loaded.failed.length > 0 && (
+      {unavailable.length > 0 && (
         <Alert variant="warning">
           <TriangleAlertIcon />
           <AlertTitle>
             Couldn't load sections for{" "}
-            {loaded.failed.map((c) => c.code).join(", ")}
+            {unavailable.map((c) => c.code).join(", ")}
           </AlertTitle>
           <AlertDescription>
-            Schedules below leave {loaded.failed.length === 1 ? "it" : "them"}{" "}
+            Schedules below leave {unavailable.length === 1 ? "it" : "them"}{" "}
             out.
           </AlertDescription>
           <AlertAction>
-            <Button variant="outline" size="sm" onClick={loaded.retry}>
+            <Button variant="outline" size="sm" onClick={built.retry}>
               Try again
             </Button>
           </AlertAction>
@@ -314,9 +316,9 @@ function ScheduleBuilder({ term }: { term: Term }) {
             onChange={setRules}
             courses={courses}
             colorFor={colorFor}
-            notes={placement.notes}
+            notes={notes}
             ratingsReady={ratings.status === "ready"}
-            offered={offeredBy(allSections)}
+            offered={built.build?.offered ?? NOTHING_OFFERED}
           />
         </div>
 
@@ -325,9 +327,7 @@ function ScheduleBuilder({ term }: { term: Term }) {
           className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1"
         >
           <MainState
-            loaded={loaded}
-            generated={generated}
-            placement={placement}
+            built={built}
             rules={rules}
             onRules={setRules}
             hasOptions={options.length > 0}
@@ -390,110 +390,37 @@ function ScheduleBuilder({ term }: { term: Term }) {
   );
 }
 
-function foundText(
-  generated: GeneratedSchedules,
-  found: number,
-  loadStatus: string,
-): string {
-  if (loadStatus === "loading") return "loading sections";
-  if (generated.status === "loading") return "building schedules";
-  if (generated.status !== "ready") return "no schedules yet";
-  const total = generated.totalComplete
-    ? plural(generated.total, "schedule")
-    : `Over ${generated.total.toLocaleString()} schedules`;
-  if (!generated.totalComplete || generated.total > found) {
-    return `${total} fit your rules, the best ${found} below`;
+const NOTHING_OFFERED: Offered = { campuses: [], days: [] };
+
+function weeksText(total: number, complete: boolean): string {
+  return complete
+    ? plural(total, "schedule")
+    : `over ${total.toLocaleString()} schedules`;
+}
+
+function foundText(built: ScheduleBuildState, found: number): string {
+  if (built.status === "loading") return "building schedules";
+  if (built.status !== "ready" || !built.build) return "no schedules yet";
+  const { total, totalComplete } = built.build;
+  const fit = weeksText(total, totalComplete);
+  if (!totalComplete || total > found) {
+    return `${fit} fit your rules, the best ${found} below`;
   }
-  return `${plural(found, "schedule")} fit your rules`;
+  return `${fit} fit your rules`;
 }
 
 interface MainStateProps {
-  loaded: ReturnType<typeof useCourseSections>;
-  generated: GeneratedSchedules;
-  placement: Placement;
+  built: ScheduleBuildState;
   rules: ScheduleRules;
   onRules: (rules: ScheduleRules) => void;
   hasOptions: boolean;
 }
 
 /** Whatever stands in for, or sits above, the chosen schedule. */
-function MainState({
-  loaded,
-  generated,
-  placement,
-  rules,
-  onRules,
-  hasOptions,
-}: MainStateProps) {
-  if (loaded.status === "loading") {
-    return (
-      <div role="status" className="flex flex-col gap-4">
-        <span className="sr-only">Loading sections from Banner…</span>
-        <Skeleton className="h-24 rounded-3xl" />
-        <Skeleton className="h-120 rounded-3xl" />
-      </div>
-    );
-  }
-
-  if (loaded.status === "error") {
-    return (
-      <Alert variant="destructive">
-        <CircleXIcon />
-        <AlertTitle>Couldn't load sections from Banner</AlertTitle>
-        <AlertDescription>Your plan is safe.</AlertDescription>
-        <AlertAction>
-          <Button variant="outline" size="sm" onClick={loaded.retry}>
-            Try again
-          </Button>
-        </AlertAction>
-      </Alert>
-    );
-  }
-
-  if (placement.nothingToPlace) {
-    const rulesSet =
-      rules.startAfter !== null ||
-      rules.endBefore !== null ||
-      rules.seats !== DEFAULT_RULES.seats ||
-      rules.campus !== DEFAULT_RULES.campus;
-    return (
-      <Empty className="border border-dashed">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CalendarDaysIcon />
-          </EmptyMedia>
-          <EmptyTitle>No sections to choose from</EmptyTitle>
-          <EmptyDescription>
-            {rulesSet
-              ? "No section of your courses fits these rules."
-              : "Banner has no section of your courses with a seat or waitlist spot left."}
-          </EmptyDescription>
-        </EmptyHeader>
-        {rulesSet && (
-          <EmptyContent>
-            <Button
-              variant="outline"
-              onClick={() =>
-                onRules({ ...DEFAULT_RULES, rankBy: rules.rankBy })
-              }
-            >
-              Reset rules
-            </Button>
-          </EmptyContent>
-        )}
-      </Empty>
-    );
-  }
-
-  switch (generated.status) {
+function MainState({ built, rules, onRules, hasOptions }: MainStateProps) {
+  switch (built.status) {
     case "loading":
-      return (
-        <Generating
-          key={generated.runKey}
-          combinations={combinationCount(placement.meetings)}
-          onCancel={generated.cancel}
-        />
-      );
+      return <Building key={built.runKey} onCancel={built.cancel} />;
     case "cancelled":
       return (
         <Empty className="border border-dashed">
@@ -504,7 +431,7 @@ function MainState({
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" onClick={generated.retry}>
+            <Button variant="outline" onClick={built.retry}>
               Try again
             </Button>
           </EmptyContent>
@@ -514,36 +441,75 @@ function MainState({
       return (
         <Alert variant="destructive">
           <CircleXIcon />
-          <AlertTitle>Couldn't generate schedules</AlertTitle>
-          {generated.last && (
-            <AlertDescription>
-              Your last {plural(generated.last.schedules.length, "schedule")}{" "}
-              from {formatClockTime(generated.last.at)} are kept below.
-            </AlertDescription>
-          )}
+          <AlertTitle>Couldn't build schedules</AlertTitle>
+          <AlertDescription>
+            {built.last
+              ? `Your last ${plural(built.last.build.schedules.length, "schedule")} from ${formatClockTime(built.last.at)} are kept below.`
+              : "Your plan is safe."}
+          </AlertDescription>
           <AlertAction>
-            <Button variant="outline" size="sm" onClick={generated.retry}>
+            <Button variant="outline" size="sm" onClick={built.retry}>
               Try again
             </Button>
           </AlertAction>
         </Alert>
       );
     case "ready":
+      if (built.build?.nothingToPlace) {
+        return <NothingToPlace rules={rules} onRules={onRules} />;
+      }
       return hasOptions ? null : (
-        <NoFit widened={generated.widened} rules={rules} onRules={onRules} />
+        <NoFit
+          suggestion={built.build?.suggestion ?? null}
+          rules={rules}
+          onRules={onRules}
+        />
       );
     default:
       return null;
   }
 }
 
-function Generating({
-  combinations,
-  onCancel,
+function NothingToPlace({
+  rules,
+  onRules,
 }: {
-  combinations: number;
-  onCancel: () => void;
+  rules: ScheduleRules;
+  onRules: (rules: ScheduleRules) => void;
 }) {
+  const rulesSet =
+    rules.startAfter !== null ||
+    rules.endBefore !== null ||
+    rules.seats !== DEFAULT_RULES.seats ||
+    rules.campus !== DEFAULT_RULES.campus;
+  return (
+    <Empty className="border border-dashed">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <CalendarDaysIcon />
+        </EmptyMedia>
+        <EmptyTitle>No sections to choose from</EmptyTitle>
+        <EmptyDescription>
+          {rulesSet
+            ? "No section of your courses fits these rules."
+            : "Banner has no section of your courses with a seat or waitlist spot left."}
+        </EmptyDescription>
+      </EmptyHeader>
+      {rulesSet && (
+        <EmptyContent>
+          <Button
+            variant="outline"
+            onClick={() => onRules({ ...DEFAULT_RULES, rankBy: rules.rankBy })}
+          >
+            Reset rules
+          </Button>
+        </EmptyContent>
+      )}
+    </Empty>
+  );
+}
+
+function Building({ onCancel }: { onCancel: () => void }) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     const started = Date.now();
@@ -558,8 +524,7 @@ function Generating({
     <Card className="flex-row items-center gap-3 p-4">
       <Spinner aria-hidden />
       <span role="status" className="flex-1">
-        Trying {combinations.toLocaleString()}{" "}
-        {combinations === 1 ? "combination" : "combinations"}…
+        Building schedules from Banner's sections…
       </span>
       <span aria-hidden className="text-muted-foreground tabular-nums">
         {(elapsed / MS_PER_SECOND).toFixed(1)} s
@@ -572,21 +537,15 @@ function Generating({
 }
 
 function NoFit({
-  widened,
+  suggestion,
   rules,
   onRules,
 }: {
-  widened: GeneratedSchedules["widened"];
+  suggestion: DaySuggestion | null;
   rules: ScheduleRules;
   onRules: (rules: ScheduleRules) => void;
 }) {
-  const suggestion = dayToAllow(widened, rules.days);
   const dayName = suggestion ? DAY_NAMES[suggestion.day] : "";
-  const count = suggestion
-    ? suggestion.schedules >= MAX_SCHEDULES
-      ? `at least ${MAX_SCHEDULES} schedules`
-      : plural(suggestion.schedules, "schedule")
-    : "";
 
   return (
     <Empty className="border border-dashed">
@@ -597,7 +556,7 @@ function NoFit({
         <EmptyTitle>No conflict-free schedule</EmptyTitle>
         <EmptyDescription>
           {suggestion
-            ? `Your courses don't fit together on the days you kept. Allowing ${dayName}s gives ${count}.`
+            ? `Your courses don't fit together on the days you kept. Allowing ${dayName}s gives ${weeksText(suggestion.schedules, suggestion.complete)}.`
             : "Every combination of these sections overlaps somewhere. Try other sections, or loosen the time rules."}
         </EmptyDescription>
       </EmptyHeader>

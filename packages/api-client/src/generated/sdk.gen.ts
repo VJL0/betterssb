@@ -407,8 +407,9 @@ export const searchProfessors = <ThrowOnError extends boolean = true>(
 /**
  * Generate Schedules
  *
- * Generate non-conflicting schedules, fewest waitlists first, then by
- * preference fit, with a count of every one that fits.
+ * Every conflict-free week the plan's courses allow under the rules, the
+ * best first, with why any course is left out. Sections come from Banner's
+ * class search, live seats included.
  */
 export const generateSchedules = <ThrowOnError extends boolean = true>(
   options: Options<GenerateSchedulesData, ThrowOnError>,

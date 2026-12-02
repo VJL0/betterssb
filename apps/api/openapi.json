@@ -450,6 +450,51 @@
         "title": "AuditCourse",
         "type": "object"
       },
+      "BuiltSchedule": {
+        "properties": {
+          "alternatives": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Other sections meeting at the same times as a CRN in `crns`, most open seats first. Any of them makes the same week.",
+            "title": "Alternatives",
+            "type": "object"
+          },
+          "crns": {
+            "description": "One section per part of each course: of the sections meeting at those times, the one with the most open seats.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Crns",
+            "type": "array"
+          },
+          "fullSections": {
+            "description": "Sections without a seat anyone can take.",
+            "title": "Fullsections",
+            "type": "integer"
+          },
+          "score": {
+            "description": "0-100: early starts, late ends and gaps cost.",
+            "title": "Score",
+            "type": "number"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/WeekStats"
+          }
+        },
+        "required": [
+          "crns",
+          "alternatives",
+          "score",
+          "fullSections",
+          "stats"
+        ],
+        "title": "BuiltSchedule",
+        "type": "object"
+      },
       "BulletinProgram": {
         "description": "One degree, minor or certificate from a Bulletin's academic programs index.",
         "properties": {
@@ -1194,18 +1239,12 @@
             "description": "The subheading it's listed under in a long selection, e.g. \"Anthropology\".",
             "title": "Group",
             "type": "string"
-          },
-          "isHonorsVariant": {
-            "default": false,
-            "title": "Ishonorsvariant",
-            "type": "boolean"
           }
         },
         "required": [
           "courses",
           "description",
-          "group",
-          "isHonorsVariant"
+          "group"
         ],
         "title": "CourseOption",
         "type": "object"
@@ -1265,6 +1304,39 @@
           "bulletinUrl"
         ],
         "title": "CourseRef",
+        "type": "object"
+      },
+      "DaySuggestion": {
+        "properties": {
+          "complete": {
+            "description": "False when `schedules` is a lower bound.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "day": {
+            "enum": [
+              "M",
+              "T",
+              "W",
+              "R",
+              "F",
+              "S",
+              "U"
+            ],
+            "title": "Day",
+            "type": "string"
+          },
+          "schedules": {
+            "title": "Schedules",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "schedules",
+          "complete"
+        ],
+        "title": "DaySuggestion",
         "type": "object"
       },
       "Definition": {
@@ -1551,110 +1623,6 @@
           "primaryIndicator"
         ],
         "title": "Faculty",
-        "type": "object"
-      },
-      "GenerateRequest": {
-        "properties": {
-          "maxResults": {
-            "default": 5,
-            "maximum": 50.0,
-            "minimum": 1.0,
-            "title": "Maxresults",
-            "type": "integer"
-          },
-          "preferences": {
-            "$ref": "#/components/schemas/SchedulePreferences",
-            "default": {
-              "earliestTime": "08:00",
-              "latestTime": "22:00",
-              "maxGapMinutes": 120,
-              "minGapMinutes": 10
-            }
-          },
-          "sections": {
-            "items": {
-              "$ref": "#/components/schemas/Section-Input"
-            },
-            "maxItems": 5000,
-            "title": "Sections",
-            "type": "array"
-          }
-        },
-        "required": [
-          "sections"
-        ],
-        "title": "GenerateRequest",
-        "type": "object"
-      },
-      "GeneratedSchedule": {
-        "properties": {
-          "alternatives": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "description": "Other sections meeting at the same times as a chosen CRN, most open seats first. Any of them makes the same week.",
-            "title": "Alternatives",
-            "type": "object"
-          },
-          "score": {
-            "title": "Score",
-            "type": "number"
-          },
-          "sections": {
-            "items": {
-              "$ref": "#/components/schemas/Section-Output"
-            },
-            "title": "Sections",
-            "type": "array"
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Warnings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "sections",
-          "score",
-          "warnings",
-          "alternatives"
-        ],
-        "title": "GeneratedSchedule",
-        "type": "object"
-      },
-      "GeneratedScheduleList": {
-        "properties": {
-          "schedules": {
-            "items": {
-              "$ref": "#/components/schemas/GeneratedSchedule"
-            },
-            "title": "Schedules",
-            "type": "array"
-          },
-          "total": {
-            "default": 0,
-            "description": "Conflict-free weeks found, of which `schedules` are the best. Sections at the same times count once.",
-            "title": "Total",
-            "type": "integer"
-          },
-          "totalComplete": {
-            "default": true,
-            "description": "False when counting stopped early, so `total` is a lower bound.",
-            "title": "Totalcomplete",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "schedules",
-          "total",
-          "totalComplete"
-        ],
-        "title": "GeneratedScheduleList",
         "type": "object"
       },
       "HoursSummary": {
@@ -2027,6 +1995,41 @@
           "sunday"
         ],
         "title": "MeetingTime",
+        "type": "object"
+      },
+      "Offered": {
+        "description": "What the courses' sections offer, so the rules show only choices that matter.",
+        "properties": {
+          "campuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Campuses",
+            "type": "array"
+          },
+          "days": {
+            "description": "Days some weekly meeting falls on.",
+            "items": {
+              "enum": [
+                "M",
+                "T",
+                "W",
+                "R",
+                "F",
+                "S",
+                "U"
+              ],
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          }
+        },
+        "required": [
+          "campuses",
+          "days"
+        ],
+        "title": "Offered",
         "type": "object"
       },
       "PageBlock": {
@@ -2494,6 +2497,46 @@
           "semesters"
         ],
         "title": "PlanYear",
+        "type": "object"
+      },
+      "PlannedCourse": {
+        "properties": {
+          "courseNumber": {
+            "examples": [
+              "2168"
+            ],
+            "pattern": "^[0-9A-Z]{4}$",
+            "title": "Coursenumber",
+            "type": "string"
+          },
+          "onlyPlanned": {
+            "default": false,
+            "description": "Keep the course to its planned sections.",
+            "title": "Onlyplanned",
+            "type": "boolean"
+          },
+          "plannedCrns": {
+            "description": "Sections already in the plan. They stay in whatever their seats, campus or format, since the student may already hold them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Plannedcrns",
+            "type": "array"
+          },
+          "subject": {
+            "examples": [
+              "CIS"
+            ],
+            "pattern": "^[A-Z]{2,4}$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "courseNumber"
+        ],
+        "title": "PlannedCourse",
         "type": "object"
       },
       "Problem": {
@@ -3060,72 +3103,196 @@
         "title": "RequirementItem",
         "type": "object"
       },
-      "SchedulePreferences": {
+      "ScheduleBuild": {
         "properties": {
-          "earliestTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "08:00",
-            "title": "Earliesttime"
+          "notes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Why a course is missing from the schedules, by Banner course id.",
+            "title": "Notes",
+            "type": "object"
           },
-          "latestTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "22:00",
-            "title": "Latesttime"
+          "nothingToPlace": {
+            "description": "No course has a section within the campus, seat and time rules, even with every day allowed.",
+            "title": "Nothingtoplace",
+            "type": "boolean"
           },
-          "maxGapMinutes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": 120,
-            "title": "Maxgapminutes"
+          "offered": {
+            "$ref": "#/components/schemas/Offered"
           },
-          "minGapMinutes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": 10,
-            "title": "Mingapminutes"
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltSchedule"
+            },
+            "title": "Schedules",
+            "type": "array"
           },
-          "preferredDays": {
+          "sections": {
+            "description": "Every section the schedules take or offer as alternatives.",
+            "items": {
+              "$ref": "#/components/schemas/ClassSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "suggestion": {
             "anyOf": [
               {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
+                "$ref": "#/components/schemas/DaySuggestion"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Preferreddays"
+            "description": "With no schedule, the one day that, allowed, gives the most."
+          },
+          "total": {
+            "description": "Conflict-free weeks, of which `schedules` are the best. Sections at the same times count once.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "totalComplete": {
+            "description": "False when counting stopped early, so `total` is a lower bound.",
+            "title": "Totalcomplete",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "description": "Courses whose sections Banner didn't return; left out.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable",
+            "type": "array"
           }
         },
-        "title": "SchedulePreferences",
+        "required": [
+          "schedules",
+          "total",
+          "totalComplete",
+          "sections",
+          "notes",
+          "offered",
+          "nothingToPlace",
+          "suggestion",
+          "unavailable"
+        ],
+        "title": "ScheduleBuild",
+        "type": "object"
+      },
+      "ScheduleRequest": {
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedCourse"
+            },
+            "maxItems": 20,
+            "title": "Courses",
+            "type": "array"
+          },
+          "maxResults": {
+            "default": 50,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Maxresults",
+            "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/ScheduleRules"
+          },
+          "term": {
+            "description": "Banner term code",
+            "pattern": "^\\d{6}$",
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "courses"
+        ],
+        "title": "ScheduleRequest",
+        "type": "object"
+      },
+      "ScheduleRules": {
+        "description": "Hard limits: a section outside them is never tried.",
+        "properties": {
+          "campus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Main",
+            "description": "Banner's campus name; none for any campus.",
+            "title": "Campus"
+          },
+          "days": {
+            "description": "Days a weekly meeting may fall on.",
+            "items": {
+              "enum": [
+                "M",
+                "T",
+                "W",
+                "R",
+                "F",
+                "S",
+                "U"
+              ],
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "endBefore": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes after midnight.",
+            "title": "Endbefore"
+          },
+          "online": {
+            "default": false,
+            "description": "Also try sections with no set time when a course has others.",
+            "title": "Online",
+            "type": "boolean"
+          },
+          "seats": {
+            "default": "waitlist",
+            "description": "`waitlist` also tries full sections with waitlist room.",
+            "enum": [
+              "waitlist",
+              "open"
+            ],
+            "title": "Seats",
+            "type": "string"
+          },
+          "startAfter": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes after midnight.",
+            "title": "Startafter"
+          }
+        },
+        "title": "ScheduleRules",
         "type": "object"
       },
       "SeatWatchCreate": {
@@ -3259,266 +3426,6 @@
           "createdAt"
         ],
         "title": "SeatWatchResponse",
-        "type": "object"
-      },
-      "Section-Input": {
-        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.\n\nA section with no set time (online, TBA) sends one block with no days or\ntimes: it's still a choice, one that never conflicts. Blocks clash only\nwhen their days, times and dates all overlap, so a course in the first\nhalf of the term never clashes with one in the second.",
-        "properties": {
-          "component": {
-            "default": "",
-            "description": "The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.",
-            "title": "Component",
-            "type": "string"
-          },
-          "courseId": {
-            "title": "Courseid",
-            "type": "string"
-          },
-          "crn": {
-            "title": "Crn",
-            "type": "string"
-          },
-          "days": {
-            "default": "",
-            "title": "Days",
-            "type": "string"
-          },
-          "endDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Last day of the block; none for the whole term.",
-            "title": "Enddate"
-          },
-          "endTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "\"HH:MM\", or none with no set time.",
-            "title": "Endtime"
-          },
-          "instructor": {
-            "title": "Instructor",
-            "type": "string"
-          },
-          "location": {
-            "default": "",
-            "title": "Location",
-            "type": "string"
-          },
-          "maxSeats": {
-            "default": 0,
-            "title": "Maxseats",
-            "type": "integer"
-          },
-          "meetingType": {
-            "default": "",
-            "description": "Banner's meeting type, such as Class or Virtual Meeting.",
-            "title": "Meetingtype",
-            "type": "string"
-          },
-          "scheduleType": {
-            "default": "",
-            "description": "Banner schedule type (Lecture, Laboratory…).",
-            "title": "Scheduletype",
-            "type": "string"
-          },
-          "seatsAvailable": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Open seats, if known. Zero or fewer leaves only the waitlist.",
-            "title": "Seatsavailable"
-          },
-          "startDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "First day of the block; none for the whole term.",
-            "title": "Startdate"
-          },
-          "startTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "\"HH:MM\", or none with no set time.",
-            "title": "Starttime"
-          },
-          "term": {
-            "default": "",
-            "title": "Term",
-            "type": "string"
-          }
-        },
-        "required": [
-          "crn",
-          "courseId",
-          "instructor"
-        ],
-        "title": "Section",
-        "type": "object"
-      },
-      "Section-Output": {
-        "description": "One meeting block of a section. A CRN with several blocks sends one entry per block.\n\nA section with no set time (online, TBA) sends one block with no days or\ntimes: it's still a choice, one that never conflicts. Blocks clash only\nwhen their days, times and dates all overlap, so a course in the first\nhalf of the term never clashes with one in the second.",
-        "properties": {
-          "component": {
-            "default": "",
-            "description": "The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.",
-            "title": "Component",
-            "type": "string"
-          },
-          "courseId": {
-            "title": "Courseid",
-            "type": "string"
-          },
-          "crn": {
-            "title": "Crn",
-            "type": "string"
-          },
-          "days": {
-            "default": "",
-            "title": "Days",
-            "type": "string"
-          },
-          "endDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Last day of the block; none for the whole term.",
-            "title": "Enddate"
-          },
-          "endTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "\"HH:MM\", or none with no set time.",
-            "title": "Endtime"
-          },
-          "instructor": {
-            "title": "Instructor",
-            "type": "string"
-          },
-          "location": {
-            "default": "",
-            "title": "Location",
-            "type": "string"
-          },
-          "maxSeats": {
-            "default": 0,
-            "title": "Maxseats",
-            "type": "integer"
-          },
-          "meetingType": {
-            "default": "",
-            "description": "Banner's meeting type, such as Class or Virtual Meeting.",
-            "title": "Meetingtype",
-            "type": "string"
-          },
-          "scheduleType": {
-            "default": "",
-            "description": "Banner schedule type (Lecture, Laboratory…).",
-            "title": "Scheduletype",
-            "type": "string"
-          },
-          "seatsAvailable": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Open seats, if known. Zero or fewer leaves only the waitlist.",
-            "title": "Seatsavailable"
-          },
-          "startDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "First day of the block; none for the whole term.",
-            "title": "Startdate"
-          },
-          "startTime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "\"HH:MM\", or none with no set time.",
-            "title": "Starttime"
-          },
-          "term": {
-            "default": "",
-            "title": "Term",
-            "type": "string"
-          }
-        },
-        "required": [
-          "crn",
-          "courseId",
-          "instructor",
-          "days",
-          "startTime",
-          "endTime",
-          "location",
-          "seatsAvailable",
-          "maxSeats",
-          "term",
-          "scheduleType",
-          "component",
-          "meetingType",
-          "startDate",
-          "endDate"
-        ],
-        "title": "Section",
         "type": "object"
       },
       "SectionPage": {
@@ -4222,6 +4129,102 @@
           "pictureUrl"
         ],
         "title": "UserResponse",
+        "type": "object"
+      },
+      "WeekStats": {
+        "properties": {
+          "daysOnCampus": {
+            "description": "Days with a class in person; a virtual meeting doesn't count.",
+            "items": {
+              "enum": [
+                "M",
+                "T",
+                "W",
+                "R",
+                "F",
+                "S",
+                "U"
+              ],
+              "type": "string"
+            },
+            "title": "Daysoncampus",
+            "type": "array"
+          },
+          "daysWithClasses": {
+            "items": {
+              "enum": [
+                "M",
+                "T",
+                "W",
+                "R",
+                "F",
+                "S",
+                "U"
+              ],
+              "type": "string"
+            },
+            "title": "Dayswithclasses",
+            "type": "array"
+          },
+          "earliestStart": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes after midnight.",
+            "title": "Earlieststart"
+          },
+          "latestEnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latestend"
+          },
+          "longestGap": {
+            "title": "Longestgap",
+            "type": "integer"
+          },
+          "minutesBetweenClasses": {
+            "title": "Minutesbetweenclasses",
+            "type": "integer"
+          },
+          "online": {
+            "description": "Takes a section with no set time.",
+            "title": "Online",
+            "type": "boolean"
+          },
+          "partOfTerm": {
+            "description": "Takes a course that runs part of the term.",
+            "title": "Partofterm",
+            "type": "boolean"
+          },
+          "tightCampusChange": {
+            "description": "Some day has back-to-back classes on two campuses less than an hour apart.",
+            "title": "Tightcampuschange",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "daysOnCampus",
+          "daysWithClasses",
+          "earliestStart",
+          "latestEnd",
+          "minutesBetweenClasses",
+          "longestGap",
+          "online",
+          "partOfTerm",
+          "tightCampusChange"
+        ],
+        "title": "WeekStats",
         "type": "object"
       }
     },
@@ -5631,13 +5634,13 @@
     },
     "/api/schedules:generate": {
       "post": {
-        "description": "Generate non-conflicting schedules, fewest waitlists first, then by\npreference fit, with a count of every one that fits.",
+        "description": "Every conflict-free week the plan's courses allow under the rules, the\nbest first, with why any course is left out. Sections come from Banner's\nclass search, live seats included.",
         "operationId": "generate_schedules",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GenerateRequest"
+                "$ref": "#/components/schemas/ScheduleRequest"
               }
             }
           },
@@ -5648,7 +5651,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GeneratedScheduleList"
+                  "$ref": "#/components/schemas/ScheduleBuild"
                 }
               }
             },

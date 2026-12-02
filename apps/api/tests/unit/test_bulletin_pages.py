@@ -241,7 +241,6 @@ class TestPlans:
             "0902",
         ]
         assert writing.options[0].courses[0].attributes == ["GW"]
-        assert writing.options[2].is_honors_variant
         assert writing.course == writing.options[0]
 
     def test_selection_slot_collects_its_options(self, graduate):

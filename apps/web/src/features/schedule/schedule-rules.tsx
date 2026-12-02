@@ -35,12 +35,12 @@ import { PRESSED_FILTER_CLASS } from "@/lib/filter-styles";
 import {
   DEFAULT_RULES,
   type CourseMode,
-  type Offered,
   type PlanCourse,
   type RankBy,
   type ScheduleRules,
   type SeatRule,
 } from "./schedule-options";
+import type { Offered } from "@workspace/api-client";
 
 const RANK_LABEL: Record<RankBy, string> = {
   best: "Best",
@@ -62,7 +62,7 @@ interface ScheduleRulesProps {
   notes: ReadonlyMap<string, string>;
   /** False while instructor ratings are still loading, when ranking by them can't work. */
   ratingsReady: boolean;
-  /** What the courses' sections offer: their campuses, days and whether any is Honors. */
+  /** What the courses' sections offer: their campuses and days. */
   offered: Offered;
 }
 
@@ -89,7 +89,6 @@ export function ScheduleRulesCard({
     rules.seats === DEFAULT_RULES.seats &&
     rules.campus === DEFAULT_RULES.campus &&
     rules.online === DEFAULT_RULES.online &&
-    rules.honors === DEFAULT_RULES.honors &&
     Object.values(rules.modes).every((m) => m === "any");
 
   return (
@@ -215,22 +214,6 @@ export function ScheduleRulesCard({
           onCheckedChange={(online) => set({ online })}
         />
       </Field>
-
-      {offered.honors && (
-        <Field orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor={`${ids}-honors`}>Honors sections</FieldLabel>
-            <FieldDescription className="text-xs">
-              Only for students in the Honors Program.
-            </FieldDescription>
-          </FieldContent>
-          <Switch
-            id={`${ids}-honors`}
-            checked={rules.honors}
-            onCheckedChange={(honors) => set({ honors })}
-          />
-        </Field>
-      )}
 
       <FieldSet>
         <div className="flex flex-wrap items-center justify-between gap-3">

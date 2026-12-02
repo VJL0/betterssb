@@ -34,7 +34,8 @@ class TestProblemDetails:
         self, client: AsyncClient
     ):
         resp = await client.post(
-            "/api/schedules:generate", json={"sections": [{"crn": 1}]}
+            "/api/schedules:generate",
+            json={"term": "202703", "courses": [{"subject": 1}]},
         )
 
         assert resp.status_code == 422
@@ -43,7 +44,7 @@ class TestProblemDetails:
         assert problem["title"] == "Unprocessable Content"
         assert {
             "detail": "Input should be a valid string",
-            "pointer": "#/sections/0/crn",
+            "pointer": "#/courses/0/subject",
         } in problem["errors"]
         # Request data isn't echoed back.
         assert all(set(e) == {"detail", "pointer"} for e in problem["errors"])

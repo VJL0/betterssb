@@ -4,6 +4,10 @@ import pytest
 from httpx2 import AsyncClient
 
 from app.core.security import SECURITY_HEADERS
+from app.main import app
+from app.modules.classes.router import get_class_search_service
+from tests.unit.schedule_sections import meeting, section
+from tests.unit.test_schedule_service import FakeClassSearch
 
 
 class TestSecurityHeaders:
@@ -32,25 +36,24 @@ class TestHealthCheck:
 
 
 class TestScheduleRoutes:
-    async def test_generate_schedules(self, client: AsyncClient, sample_sections):
-        body = {
-            "sections": [s.model_dump() for s in sample_sections],
-            "preferences": {},
-            "max_results": 3,
-        }
-        resp = await client.post("/api/schedules:generate", json=body)
+    async def test_generate_schedules(self, client: AsyncClient):
+        app.dependency_overrides[get_class_search_service] = lambda: FakeClassSearch(
+            section("1", "CIS2168", meeting("TR", "0930", "1045"))
+        )
+        try:
+            body = {
+                "term": "202703",
+                "courses": [{"subject": "CIS", "courseNumber": "2168"}],
+                "rules": {"days": ["T", "R"]},
+            }
+            resp = await client.post("/api/schedules:generate", json=body)
+        finally:
+            app.dependency_overrides.clear()
         assert resp.status_code == 200
-        data = resp.json()["schedules"]
-        assert len(data) <= 3
-        for sched in data:
-            assert "sections" in sched
-            assert "score" in sched
-
-    async def test_generate_empty_input(self, client: AsyncClient):
-        body = {"sections": [], "preferences": {}}
-        resp = await client.post("/api/schedules:generate", json=body)
-        assert resp.status_code == 200
-        assert resp.json() == {"schedules": [], "total": 0, "totalComplete": True}
+        data = resp.json()
+        assert data["total"] == 1
+        assert data["schedules"][0]["crns"] == ["1"]
+        assert data["sections"][0]["courseReferenceNumber"] == "1"
 
     async def test_generate_invalid_body(self, client: AsyncClient):
         resp = await client.post("/api/schedules:generate", json={"bad": "data"})
@@ -60,7 +63,7 @@ class TestScheduleRoutes:
     async def test_generate_rejects_out_of_range_max_results(
         self, client: AsyncClient, max_results: int
     ):
-        body = {"sections": [], "preferences": {}, "max_results": max_results}
+        body = {"term": "202703", "courses": [], "maxResults": max_results}
         resp = await client.post("/api/schedules:generate", json=body)
         assert resp.status_code == 422
 

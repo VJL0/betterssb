@@ -274,6 +274,39 @@ export type AuditCourse = {
 };
 
 /**
+ * BuiltSchedule
+ */
+export type BuiltSchedule = {
+  /**
+   * Alternatives
+   *
+   * Other sections meeting at the same times as a CRN in `crns`, most open seats first. Any of them makes the same week.
+   */
+  alternatives: {
+    [key: string]: Array<string>;
+  };
+  /**
+   * Crns
+   *
+   * One section per part of each course: of the sections meeting at those times, the one with the most open seats.
+   */
+  crns: Array<string>;
+  /**
+   * Fullsections
+   *
+   * Sections without a seat anyone can take.
+   */
+  fullSections: number;
+  /**
+   * Score
+   *
+   * 0-100: early starts, late ends and gaps cost.
+   */
+  score: number;
+  stats: WeekStats;
+};
+
+/**
  * BulletinProgram
  *
  * One degree, minor or certificate from a Bulletin's academic programs index.
@@ -781,10 +814,6 @@ export type CourseOption = {
    * The subheading it's listed under in a long selection, e.g. "Anthropology".
    */
   group: string;
-  /**
-   * Ishonorsvariant
-   */
-  isHonorsVariant: boolean;
 };
 
 /**
@@ -823,6 +852,26 @@ export type CourseRef = {
    * Writingintensive
    */
   writingIntensive: boolean;
+};
+
+/**
+ * DaySuggestion
+ */
+export type DaySuggestion = {
+  /**
+   * Complete
+   *
+   * False when `schedules` is a lower bound.
+   */
+  complete: boolean;
+  /**
+   * Day
+   */
+  day: "M" | "T" | "W" | "R" | "F" | "S" | "U";
+  /**
+   * Schedules
+   */
+  schedules: number;
 };
 
 /**
@@ -1009,69 +1058,6 @@ export type Faculty = {
    * Primaryindicator
    */
   primaryIndicator: boolean;
-};
-
-/**
- * GenerateRequest
- */
-export type GenerateRequest = {
-  /**
-   * Maxresults
-   */
-  maxResults?: number;
-  preferences?: SchedulePreferences;
-  /**
-   * Sections
-   */
-  sections: Array<SectionInput>;
-};
-
-/**
- * GeneratedSchedule
- */
-export type GeneratedSchedule = {
-  /**
-   * Alternatives
-   *
-   * Other sections meeting at the same times as a chosen CRN, most open seats first. Any of them makes the same week.
-   */
-  alternatives: {
-    [key: string]: Array<string>;
-  };
-  /**
-   * Score
-   */
-  score: number;
-  /**
-   * Sections
-   */
-  sections: Array<SectionOutput>;
-  /**
-   * Warnings
-   */
-  warnings: Array<string>;
-};
-
-/**
- * GeneratedScheduleList
- */
-export type GeneratedScheduleList = {
-  /**
-   * Schedules
-   */
-  schedules: Array<GeneratedSchedule>;
-  /**
-   * Total
-   *
-   * Conflict-free weeks found, of which `schedules` are the best. Sections at the same times count once.
-   */
-  total: number;
-  /**
-   * Totalcomplete
-   *
-   * False when counting stopped early, so `total` is a lower bound.
-   */
-  totalComplete: boolean;
 };
 
 /**
@@ -1282,6 +1268,24 @@ export type MeetingTime = {
    * Wednesday
    */
   wednesday: boolean;
+};
+
+/**
+ * Offered
+ *
+ * What the courses' sections offer, so the rules show only choices that matter.
+ */
+export type Offered = {
+  /**
+   * Campuses
+   */
+  campuses: Array<string>;
+  /**
+   * Days
+   *
+   * Days some weekly meeting falls on.
+   */
+  days: Array<"M" | "T" | "W" | "R" | "F" | "S" | "U">;
 };
 
 /**
@@ -1548,6 +1552,32 @@ export type PlanYear = {
    * Year
    */
   year: number;
+};
+
+/**
+ * PlannedCourse
+ */
+export type PlannedCourse = {
+  /**
+   * Coursenumber
+   */
+  courseNumber: string;
+  /**
+   * Onlyplanned
+   *
+   * Keep the course to its planned sections.
+   */
+  onlyPlanned?: boolean;
+  /**
+   * Plannedcrns
+   *
+   * Sections already in the plan. They stay in whatever their seats, campus or format, since the student may already hold them.
+   */
+  plannedCrns?: Array<string>;
+  /**
+   * Subject
+   */
+  subject: string;
 };
 
 /**
@@ -1864,29 +1894,121 @@ export type RequirementItem = {
 };
 
 /**
- * SchedulePreferences
+ * ScheduleBuild
  */
-export type SchedulePreferences = {
+export type ScheduleBuild = {
   /**
-   * Earliesttime
+   * Notes
+   *
+   * Why a course is missing from the schedules, by Banner course id.
    */
-  earliestTime?: string | null;
+  notes: {
+    [key: string]: string;
+  };
   /**
-   * Latesttime
+   * Nothingtoplace
+   *
+   * No course has a section within the campus, seat and time rules, even with every day allowed.
    */
-  latestTime?: string | null;
+  nothingToPlace: boolean;
+  offered: Offered;
   /**
-   * Maxgapminutes
+   * Schedules
    */
-  maxGapMinutes?: number | null;
+  schedules: Array<BuiltSchedule>;
   /**
-   * Mingapminutes
+   * Sections
+   *
+   * Every section the schedules take or offer as alternatives.
    */
-  minGapMinutes?: number | null;
+  sections: Array<ClassSection>;
   /**
-   * Preferreddays
+   * With no schedule, the one day that, allowed, gives the most.
    */
-  preferredDays?: Array<string> | null;
+  suggestion: DaySuggestion | null;
+  /**
+   * Total
+   *
+   * Conflict-free weeks, of which `schedules` are the best. Sections at the same times count once.
+   */
+  total: number;
+  /**
+   * Totalcomplete
+   *
+   * False when counting stopped early, so `total` is a lower bound.
+   */
+  totalComplete: boolean;
+  /**
+   * Unavailable
+   *
+   * Courses whose sections Banner didn't return; left out.
+   */
+  unavailable: Array<string>;
+};
+
+/**
+ * ScheduleRequest
+ */
+export type ScheduleRequest = {
+  /**
+   * Courses
+   */
+  courses: Array<PlannedCourse>;
+  /**
+   * Maxresults
+   */
+  maxResults?: number;
+  rules?: ScheduleRules;
+  /**
+   * Term
+   *
+   * Banner term code
+   */
+  term: string;
+};
+
+/**
+ * ScheduleRules
+ *
+ * Hard limits: a section outside them is never tried.
+ */
+export type ScheduleRules = {
+  /**
+   * Campus
+   *
+   * Banner's campus name; none for any campus.
+   */
+  campus?: string | null;
+  /**
+   * Days
+   *
+   * Days a weekly meeting may fall on.
+   */
+  days?: Array<"M" | "T" | "W" | "R" | "F" | "S" | "U">;
+  /**
+   * Endbefore
+   *
+   * Minutes after midnight.
+   */
+  endBefore?: number | null;
+  /**
+   * Online
+   *
+   * Also try sections with no set time when a course has others.
+   */
+  online?: boolean;
+  /**
+   * Seats
+   *
+   * `waitlist` also tries full sections with waitlist room.
+   */
+  seats?: "waitlist" | "open";
+  /**
+   * Startafter
+   *
+   * Minutes after midnight.
+   */
+  startAfter?: number | null;
 };
 
 /**
@@ -1983,184 +2105,6 @@ export type SeatWatchResponse = {
    * Waitcount
    */
   waitCount: number;
-};
-
-/**
- * Section
- *
- * One meeting block of a section. A CRN with several blocks sends one entry per block.
- *
- * A section with no set time (online, TBA) sends one block with no days or
- * times: it's still a choice, one that never conflicts. Blocks clash only
- * when their days, times and dates all overlap, so a course in the first
- * half of the term never clashes with one in the second.
- */
-export type SectionInput = {
-  /**
-   * Component
-   *
-   * The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.
-   */
-  component?: string;
-  /**
-   * Courseid
-   */
-  courseId: string;
-  /**
-   * Crn
-   */
-  crn: string;
-  /**
-   * Days
-   */
-  days?: string;
-  /**
-   * Enddate
-   *
-   * Last day of the block; none for the whole term.
-   */
-  endDate?: string | null;
-  /**
-   * Endtime
-   *
-   * "HH:MM", or none with no set time.
-   */
-  endTime?: string | null;
-  /**
-   * Instructor
-   */
-  instructor: string;
-  /**
-   * Location
-   */
-  location?: string;
-  /**
-   * Maxseats
-   */
-  maxSeats?: number;
-  /**
-   * Meetingtype
-   *
-   * Banner's meeting type, such as Class or Virtual Meeting.
-   */
-  meetingType?: string;
-  /**
-   * Scheduletype
-   *
-   * Banner schedule type (Lecture, Laboratory…).
-   */
-  scheduleType?: string;
-  /**
-   * Seatsavailable
-   *
-   * Open seats, if known. Zero or fewer leaves only the waitlist.
-   */
-  seatsAvailable?: number | null;
-  /**
-   * Startdate
-   *
-   * First day of the block; none for the whole term.
-   */
-  startDate?: string | null;
-  /**
-   * Starttime
-   *
-   * "HH:MM", or none with no set time.
-   */
-  startTime?: string | null;
-  /**
-   * Term
-   */
-  term?: string;
-};
-
-/**
- * Section
- *
- * One meeting block of a section. A CRN with several blocks sends one entry per block.
- *
- * A section with no set time (online, TBA) sends one block with no days or
- * times: it's still a choice, one that never conflicts. Blocks clash only
- * when their days, times and dates all overlap, so a course in the first
- * half of the term never clashes with one in the second.
- */
-export type SectionOutput = {
-  /**
-   * Component
-   *
-   * The part of the course the section is: a schedule takes one section of each component of each course, such as a lecture and a lab.
-   */
-  component: string;
-  /**
-   * Courseid
-   */
-  courseId: string;
-  /**
-   * Crn
-   */
-  crn: string;
-  /**
-   * Days
-   */
-  days: string;
-  /**
-   * Enddate
-   *
-   * Last day of the block; none for the whole term.
-   */
-  endDate: string | null;
-  /**
-   * Endtime
-   *
-   * "HH:MM", or none with no set time.
-   */
-  endTime: string | null;
-  /**
-   * Instructor
-   */
-  instructor: string;
-  /**
-   * Location
-   */
-  location: string;
-  /**
-   * Maxseats
-   */
-  maxSeats: number;
-  /**
-   * Meetingtype
-   *
-   * Banner's meeting type, such as Class or Virtual Meeting.
-   */
-  meetingType: string;
-  /**
-   * Scheduletype
-   *
-   * Banner schedule type (Lecture, Laboratory…).
-   */
-  scheduleType: string;
-  /**
-   * Seatsavailable
-   *
-   * Open seats, if known. Zero or fewer leaves only the waitlist.
-   */
-  seatsAvailable: number | null;
-  /**
-   * Startdate
-   *
-   * First day of the block; none for the whole term.
-   */
-  startDate: string | null;
-  /**
-   * Starttime
-   *
-   * "HH:MM", or none with no set time.
-   */
-  startTime: string | null;
-  /**
-   * Term
-   */
-  term: string;
 };
 
 /**
@@ -2607,6 +2551,58 @@ export type UserResponse = {
    * Pictureurl
    */
   pictureUrl: string;
+};
+
+/**
+ * WeekStats
+ */
+export type WeekStats = {
+  /**
+   * Daysoncampus
+   *
+   * Days with a class in person; a virtual meeting doesn't count.
+   */
+  daysOnCampus: Array<"M" | "T" | "W" | "R" | "F" | "S" | "U">;
+  /**
+   * Dayswithclasses
+   */
+  daysWithClasses: Array<"M" | "T" | "W" | "R" | "F" | "S" | "U">;
+  /**
+   * Earlieststart
+   *
+   * Minutes after midnight.
+   */
+  earliestStart: number | null;
+  /**
+   * Latestend
+   */
+  latestEnd: number | null;
+  /**
+   * Longestgap
+   */
+  longestGap: number;
+  /**
+   * Minutesbetweenclasses
+   */
+  minutesBetweenClasses: number;
+  /**
+   * Online
+   *
+   * Takes a section with no set time.
+   */
+  online: boolean;
+  /**
+   * Partofterm
+   *
+   * Takes a course that runs part of the term.
+   */
+  partOfTerm: boolean;
+  /**
+   * Tightcampuschange
+   *
+   * Some day has back-to-back classes on two campuses less than an hour apart.
+   */
+  tightCampusChange: boolean;
 };
 
 export type ChatData = {
@@ -3307,7 +3303,7 @@ export type SearchProfessorsResponse =
   SearchProfessorsResponses[keyof SearchProfessorsResponses];
 
 export type GenerateSchedulesData = {
-  body: GenerateRequest;
+  body: ScheduleRequest;
   path?: never;
   query?: never;
   url: "/api/schedules:generate";
@@ -3331,7 +3327,7 @@ export type GenerateSchedulesResponses = {
   /**
    * Successful Response
    */
-  200: GeneratedScheduleList;
+  200: ScheduleBuild;
 };
 
 export type GenerateSchedulesResponse =

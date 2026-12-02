@@ -42,7 +42,6 @@ class CourseOption(BaseSchema):
     description: str = ""
     group: str = ""
     """The subheading it's listed under in a long selection, e.g. "Anthropology"."""
-    is_honors_variant: bool = False
 
 
 class RequirementItem(BaseSchema):

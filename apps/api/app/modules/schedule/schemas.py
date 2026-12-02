@@ -1,111 +1,134 @@
 from __future__ import annotations
 
-from datetime import date
+from typing import Literal
 
 from pydantic import Field
 
+from app.modules.classes.schemas import ClassSection
 from app.shared.schemas import BaseSchema
 
-
-class Course(BaseSchema):
-    id: str
-    subject: str
-    course_number: str
-    title: str
-    credits: float
-    description: str = ""
-
-
-class Section(BaseSchema):
-    """One meeting block of a section. A CRN with several blocks sends one entry per block.
-
-    A section with no set time (online, TBA) sends one block with no days or
-    times: it's still a choice, one that never conflicts. Blocks clash only
-    when their days, times and dates all overlap, so a course in the first
-    half of the term never clashes with one in the second.
-    """
-
-    crn: str
-    course_id: str
-    instructor: str
-    days: str = ""
-    start_time: str | None = Field(
-        default=None, description='"HH:MM", or none with no set time.'
-    )
-    end_time: str | None = Field(
-        default=None, description='"HH:MM", or none with no set time.'
-    )
-    location: str = ""
-    seats_available: int | None = Field(
-        default=None,
-        description="Open seats, if known. Zero or fewer leaves only the waitlist.",
-    )
-    max_seats: int = 0
-    term: str = ""
-    schedule_type: str = Field(
-        default="", description="Banner schedule type (Lecture, Laboratory…)."
-    )
-    component: str = Field(
-        default="",
-        description="The part of the course the section is: a schedule takes one "
-        "section of each component of each course, such as a lecture and a lab.",
-    )
-    meeting_type: str = Field(
-        default="",
-        description="Banner's meeting type, such as Class or Virtual Meeting.",
-    )
-    start_date: date | None = Field(
-        default=None, description="First day of the block; none for the whole term."
-    )
-    end_date: date | None = Field(
-        default=None, description="Last day of the block; none for the whole term."
-    )
-
-
-class Professor(BaseSchema):
-    name: str
-    department: str = ""
-    rmp_id: str | None = None
-
-
-class SchedulePreferences(BaseSchema):
-    preferred_days: list[str] | None = None
-    earliest_time: str | None = "08:00"
-    latest_time: str | None = "22:00"
-    max_gap_minutes: int | None = 120
-    min_gap_minutes: int | None = 10
-
-
-class GeneratedSchedule(BaseSchema):
-    sections: list[Section]
-    score: float
-    warnings: list[str] = Field(default_factory=list)
-    alternatives: dict[str, list[str]] = Field(
-        default_factory=dict,
-        description="Other sections meeting at the same times as a chosen CRN, "
-        "most open seats first. Any of them makes the same week.",
-    )
-
-
+MAX_COURSES = 20
 MAX_RESULTS_LIMIT = 50
-# Every Main-campus section of a big course plan is a few hundred blocks.
-MAX_BLOCKS = 5000
+MINUTES_PER_DAY = 24 * 60
+
+DayLetter = Literal["M", "T", "W", "R", "F", "S", "U"]
+ALL_DAYS: list[DayLetter] = ["M", "T", "W", "R", "F", "S", "U"]
+SeatRule = Literal["waitlist", "open"]
 
 
-class GenerateRequest(BaseSchema):
-    sections: list[Section] = Field(max_length=MAX_BLOCKS)
-    preferences: SchedulePreferences = SchedulePreferences()
-    max_results: int = Field(default=5, ge=1, le=MAX_RESULTS_LIMIT)
+class PlannedCourse(BaseSchema):
+    subject: str = Field(pattern=r"^[A-Z]{2,4}$", examples=["CIS"])
+    course_number: str = Field(pattern=r"^[0-9A-Z]{4}$", examples=["2168"])
+    planned_crns: list[str] = Field(
+        default_factory=list,
+        description="Sections already in the plan. They stay in whatever their "
+        "seats, campus or format, since the student may already hold them.",
+    )
+    only_planned: bool = Field(
+        default=False, description="Keep the course to its planned sections."
+    )
 
 
-class GeneratedScheduleList(BaseSchema):
-    schedules: list[GeneratedSchedule]
+class ScheduleRules(BaseSchema):
+    """Hard limits: a section outside them is never tried."""
+
+    days: list[DayLetter] = Field(
+        default_factory=lambda: list(ALL_DAYS),
+        description="Days a weekly meeting may fall on.",
+    )
+    start_after: int | None = Field(
+        default=None, ge=0, le=MINUTES_PER_DAY, description="Minutes after midnight."
+    )
+    end_before: int | None = Field(
+        default=None, ge=0, le=MINUTES_PER_DAY, description="Minutes after midnight."
+    )
+    seats: SeatRule = Field(
+        default="waitlist",
+        description="`waitlist` also tries full sections with waitlist room.",
+    )
+    campus: str | None = Field(
+        default="Main", description="Banner's campus name; none for any campus."
+    )
+    online: bool = Field(
+        default=False,
+        description="Also try sections with no set time when a course has others.",
+    )
+
+
+class ScheduleRequest(BaseSchema):
+    term: str = Field(pattern=r"^\d{6}$", description="Banner term code")
+    courses: list[PlannedCourse] = Field(max_length=MAX_COURSES)
+    rules: ScheduleRules = Field(default_factory=ScheduleRules)
+    max_results: int = Field(default=MAX_RESULTS_LIMIT, ge=1, le=MAX_RESULTS_LIMIT)
+
+
+class WeekStats(BaseSchema):
+    days_on_campus: list[DayLetter] = Field(
+        description="Days with a class in person; a virtual meeting doesn't count."
+    )
+    days_with_classes: list[DayLetter]
+    earliest_start: int | None = Field(description="Minutes after midnight.")
+    latest_end: int | None
+    minutes_between_classes: int
+    longest_gap: int
+    online: bool = Field(description="Takes a section with no set time.")
+    part_of_term: bool = Field(description="Takes a course that runs part of the term.")
+    tight_campus_change: bool = Field(
+        description="Some day has back-to-back classes on two campuses less than "
+        "an hour apart."
+    )
+
+
+class BuiltSchedule(BaseSchema):
+    crns: list[str] = Field(
+        description="One section per part of each course: of the sections meeting "
+        "at those times, the one with the most open seats."
+    )
+    alternatives: dict[str, list[str]] = Field(
+        description="Other sections meeting at the same times as a CRN in `crns`, "
+        "most open seats first. Any of them makes the same week."
+    )
+    score: float = Field(description="0-100: early starts, late ends and gaps cost.")
+    full_sections: int = Field(description="Sections without a seat anyone can take.")
+    stats: WeekStats
+
+
+class Offered(BaseSchema):
+    """What the courses' sections offer, so the rules show only choices that matter."""
+
+    campuses: list[str]
+    days: list[DayLetter] = Field(description="Days some weekly meeting falls on.")
+
+
+class DaySuggestion(BaseSchema):
+    day: DayLetter
+    schedules: int
+    complete: bool = Field(description="False when `schedules` is a lower bound.")
+
+
+class ScheduleBuild(BaseSchema):
+    schedules: list[BuiltSchedule]
     total: int = Field(
-        default=0,
-        description="Conflict-free weeks found, of which `schedules` are the best. "
-        "Sections at the same times count once.",
+        description="Conflict-free weeks, of which `schedules` are the best. "
+        "Sections at the same times count once."
     )
     total_complete: bool = Field(
-        default=True,
-        description="False when counting stopped early, so `total` is a lower bound.",
+        description="False when counting stopped early, so `total` is a lower bound."
+    )
+    sections: list[ClassSection] = Field(
+        description="Every section the schedules take or offer as alternatives."
+    )
+    notes: dict[str, str] = Field(
+        description="Why a course is missing from the schedules, by Banner course id."
+    )
+    offered: Offered
+    nothing_to_place: bool = Field(
+        description="No course has a section within the campus, seat and time "
+        "rules, even with every day allowed."
+    )
+    suggestion: DaySuggestion | None = Field(
+        description="With no schedule, the one day that, allowed, gives the most."
+    )
+    unavailable: list[str] = Field(
+        description="Courses whose sections Banner didn't return; left out."
     )
