@@ -3,12 +3,12 @@ import { Card } from "@workspace/ui/components/card";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { cn } from "@workspace/ui/lib/utils";
 import type { BannerConnection } from "@workspace/shared/types/store";
-import { BANNER_REGISTRATION_URL } from "@/lib/temple-urls";
+import { sendMessage } from "@/lib/messaging";
 import {
   useAutoRegister,
   useBannerConnection,
 } from "./hooks/use-auto-register";
-import { openUrl, openWeb } from "./lib/open-web";
+import { openWeb } from "./lib/open-web";
 import { RequestList } from "./request-list";
 
 const BANNER_STATUS: Record<
@@ -67,7 +67,9 @@ function Status() {
           size="sm"
           variant="outline"
           className="self-start"
-          onClick={() => void openUrl(BANNER_REGISTRATION_URL)}
+          onClick={() =>
+            void sendMessage({ type: "BANNER_OPEN_SIGN_IN", payload: {} })
+          }
         >
           Sign in to Banner
         </Button>

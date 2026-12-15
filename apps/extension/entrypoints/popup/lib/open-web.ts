@@ -4,7 +4,3 @@ import { WEB_ORIGIN } from "@/lib/config";
 export async function openWeb(path: string): Promise<void> {
   await browser.tabs.create({ url: `${WEB_ORIGIN}${path}` });
 }
-
-export async function openUrl(url: string): Promise<void> {
-  await browser.tabs.create({ url });
-}

@@ -19,12 +19,3 @@ export interface AutoRegSnapshot extends AutoRegQueue {
   /** The last batch's outcome, if one has run. */
   lastResult: AutoRegBatchResultRecord | null;
 }
-
-/**
- * The student's registration time for a term, as TUportal's priority
- * registration countdown has it. `startsAt` is an ISO instant.
- */
-export type RegistrationTimeLookup =
-  | { status: "found"; startsAt: string }
-  | { status: "not-listed" }
-  | { status: "signed-out" };

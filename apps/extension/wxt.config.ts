@@ -7,7 +7,6 @@ import {
   BANNER_PAGES,
   DARS_PAGES,
   SELF_SERVICE_PAGES,
-  TUPORTAL_PAGES,
 } from "./lib/temple-urls";
 
 const require = createRequire(import.meta.url);
@@ -48,14 +47,12 @@ export default defineConfig({
     // At most 132 characters.
     description:
       "Ratings, seats and auto-register for Temple University's Self-Service Banner. Independent; not affiliated with Temple or Ellucian.",
-    permissions: ["storage", "alarms", "notifications"],
+    permissions: ["storage", "alarms", "notifications", "power"],
     host_permissions: [
       BANNER_PAGES,
       // Read-only: the student's academic transcript.
       SELF_SERVICE_PAGES,
       DARS_PAGES,
-      // Read-only: the priority registration countdown, for the auto-register time.
-      TUPORTAL_PAGES,
       apiHostPermission(),
     ],
     web_accessible_resources: [

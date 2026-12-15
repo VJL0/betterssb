@@ -13,11 +13,12 @@ export interface MessagePayloads {
   BANNER_RESTART_TIMER: NoPayload;
   DARS_RUN_AUDIT: NoPayload;
   BANNER_STATUS: NoPayload;
+  /** Opens Banner's sign-in in a tab that closes itself once signed in. */
+  BANNER_OPEN_SIGN_IN: NoPayload;
   AUTOREG_GET: NoPayload;
   AUTOREG_SAVE_QUEUE: { queue: AutoRegQueue };
   AUTOREG_ARM: NoPayload;
   AUTOREG_DISARM: NoPayload;
-  AUTOREG_REGISTRATION_TIME: { term: string };
 }
 
 export type MessageType = keyof MessagePayloads;
@@ -52,15 +53,16 @@ export function onMessage(
   handler: (
     msg: ExtensionMessage,
     sendResponse: (res: ExtensionResponse) => void,
+    sender: Browser.runtime.MessageSender,
   ) => void,
 ): void {
   browser.runtime.onMessage.addListener(
     (
       message: ExtensionMessage,
-      _sender: Browser.runtime.MessageSender,
+      sender: Browser.runtime.MessageSender,
       sendResponse: (res: ExtensionResponse) => void,
     ) => {
-      handler(message, sendResponse);
+      handler(message, sendResponse, sender);
       return true;
     },
   );

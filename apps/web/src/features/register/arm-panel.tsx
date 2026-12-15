@@ -30,6 +30,8 @@ export interface ArmCheck {
   state: CheckState;
   /** Where the student fixes it, when that's a page elsewhere. */
   href?: string;
+  /** Opens `href` itself, in place of the link's own new tab. */
+  onOpen?: () => void;
 }
 
 const CHECK_ICON = {
@@ -132,6 +134,13 @@ export function ArmPanel({
                     href={check.href}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={
+                      check.onOpen &&
+                      ((event) => {
+                        event.preventDefault();
+                        check.onOpen?.();
+                      })
+                    }
                     className="underline underline-offset-2"
                   >
                     {check.label}
@@ -171,7 +180,7 @@ export function ArmPanel({
             <AlertDialogDescription>
               {armed
                 ? "Nothing will be registered unless you turn it on again."
-                : `BetterSSB registers your ${sections} then. Keep Chrome open and the computer awake.`}
+                : `BetterSSB registers your ${sections} then, and keeps the computer awake until it does. Leave Chrome running and a laptop open and plugged in.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

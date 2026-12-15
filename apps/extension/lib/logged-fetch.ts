@@ -36,8 +36,8 @@ function requestMethod(input: RequestInfo | URL, init: RequestInit): string {
 }
 
 /**
- * `fetch` for every request the extension sends (Banner, TUportal, DARS and
- * the BetterSSB API), logged by method, URL and status so the popup can list
+ * `fetch` for every request the extension sends (Banner, DARS and the
+ * BetterSSB API), logged by method, URL and status so the popup can list
  * them all. Bodies and headers are never logged. The log is written in the
  * background so a timed registration submit isn't held up by it.
  */

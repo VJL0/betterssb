@@ -14,6 +14,7 @@ programmatically (including from `apps/extension`).
 
 - [Architecture overview](#architecture-overview)
 - [Full login flow](#full-login-flow)
+- [Signing out](#signing-out)
 - [How "logged in" is determined](#how-logged-in-is-determined)
 - [Cookie inventory](#cookie-inventory)
 - [Session lifetimes and timeouts](#session-lifetimes-and-timeouts)
@@ -126,6 +127,46 @@ GET  /ssb/term/termSelection?mode=registration&...             → 200 (authenti
 The IdP recognizes the SSO cookies, mints a fresh ST, and bounces back. Note the
 **second** `registerPostSignIn` call (with the `&continue` parameter) is what finally
 lands on content.
+
+## Signing out
+
+Both apps' Sign Out end at Temple's CAS logout, which is what actually signs the student
+out: ending only an app session leaves the SSO session, and the next Banner page signs
+the student back in silently (see above). From Registration's landing page
+(`data/ssb/logout from home.har`, entries 104–107):
+
+```
+GET  /StudentRegistrationSsb/ssb/logout                       → 302 (new JSESSIONID)
+GET  /StudentRegistrationSsb/logoff                           → 302 (expires grails_remember_me)
+GET  fim.temple.edu/idp/profile/cas/logout?url=https://tuportal.temple.edu
+                                                              → 302 (expires both SSO cookies)
+GET  fim.temple.edu/idp/profile/cas/logout?execution=e4s1     → 200 "You have logged out of the Application."
+```
+
+bannerWeb's Sign Out sets `window.location = "logout"` (its `logoutEndpoint`), relative
+to the page, so from `ssb/classRegistration/classRegistration` the first step is
+`/ssb/classRegistration/logout` instead, with the same answer and the same chain after it
+(`logout from reg.har`, entries 120–123). Self-Service's is the same chain under
+`/StudentSelfService` (`transcript workflow.har`, entries 28–31). Nothing else loads
+after the logout page: no single-logout calls to other Temple apps. Loading the
+`/ssb/registration` landing page also ends the app session (anomaly 1), but not the SSO
+session.
+
+Either `/ssb/logout` or `/logoff` ends the app session. `/ssb/logout` answers with a new
+`JSESSIONID`, and `/logoff` invalidates the session it's sent (in
+`data/serviceworker/logout.har`, the session `/logoff` got at entry 12 was replaced at
+the next request, entry 16). On 2026-12-04, opening Registration's `/logoff` on its own
+while signed in left a reloaded Banner page signed out, and Self-Service's did the same.
+`/logoff` also expires `grails_remember_me`, which no capture has ever set or sent, and
+answers a guest with the same `302` to the CAS logout (where Self-Service's `/ssb/logout`
+is a 500 page and Registration's goes to the CAS *login*). The CAS logout is the only
+response that expires the SSO cookies, and it doesn't end app sessions: opened on its own
+while signed in, a reloaded Banner page was still signed in (no CAS back-channel single
+logout). TUportal stays signed in the same way.
+
+The extension has no Sign Out of its own. It never signs the student in: it sends
+requests with the sessions the student's own sign-in left in the browser, so signing out
+is Banner's (or Temple's) to do.
 
 ## How "logged in" is determined
 

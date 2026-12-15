@@ -6,7 +6,6 @@ import {
   emptyPlan,
   plannedSectionFrom,
 } from "@workspace/shared/lib/plan";
-import { localDateTimeValue } from "@workspace/shared/lib/registration-time";
 import type { AutoRegSnapshot } from "@workspace/shared/types/auto-reg";
 import { axeViolations } from "@workspace/ui/test/axe";
 import { API, http, HttpResponse, server } from "@workspace/api-client/testing";
@@ -19,7 +18,6 @@ import { RegisterPage } from "./register-page";
 const NOW = "2026-10-17T12:00:00.000Z";
 const FUTURE = "2030-11-14T07:00";
 const SPRING = { code: "202703", description: "2027 Spring" };
-const PORTAL_TIME = "2030-11-15T12:00:00.000Z";
 
 let bridge: ReturnType<typeof installFakeBridge> | null = null;
 
@@ -209,6 +207,35 @@ describe("RegisterPage", () => {
     ).toBe(true);
   });
 
+  it("has the extension open Banner's sign-in, so it can close the tab after", async () => {
+    const fake = install({ banner: "signed-out" });
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    renderPage(<RegisterPage />);
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Sign in to Banner" }),
+    );
+    await waitFor(() => expect(fake.signInOpened).toBe(1));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("opens Banner's sign-in in a plain tab when the extension can't", async () => {
+    install({ banner: "signed-out", canOpenSignIn: false });
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    renderPage(<RegisterPage />);
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Sign in to Banner" }),
+    );
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(
+        BANNER_REGISTRATION_URL,
+        "_blank",
+        "noreferrer",
+      ),
+    );
+  });
+
   it("follows Banner live as it signs out", async () => {
     const fake = install({
       autoRegister: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
@@ -222,60 +249,11 @@ describe("RegisterPage", () => {
     ).toBeTruthy();
   });
 
-  it("fills an empty submit time from TUportal", async () => {
-    const fake = install({
-      autoRegister: { term: "202703", crns: ["41207"] },
-      registrationTime: { status: "found", startsAt: PORTAL_TIME },
-    });
+  it("leaves the time for the student to set", async () => {
+    const fake = install({ autoRegister: { term: "202703", crns: ["41207"] } });
     renderPage(<RegisterPage />);
-    await waitFor(() =>
-      expect(fake.auto.current.scheduledRunAt).toBe(
-        localDateTimeValue(PORTAL_TIME),
-      ),
-    );
-    expect(
-      await screen.findByText("Your registration time from TUportal."),
-    ).toBeTruthy();
-  });
-
-  it("keeps a time the student set and offers TUportal's", async () => {
-    const user = userEvent.setup();
-    const fake = install({
-      autoRegister: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
-      registrationTime: { status: "found", startsAt: PORTAL_TIME },
-    });
-    renderPage(<RegisterPage />);
-    await user.click(
-      await screen.findByRole("button", { name: "Use this time" }),
-    );
-    await waitFor(() =>
-      expect(fake.auto.current.scheduledRunAt).toBe(
-        localDateTimeValue(PORTAL_TIME),
-      ),
-    );
-  });
-
-  it("doesn't fill in a TUportal time that has passed", async () => {
-    const fake = install({
-      autoRegister: { term: "202703", crns: ["41207"] },
-      registrationTime: { status: "found", startsAt: "2020-11-15T12:00:00Z" },
-    });
-    renderPage(<RegisterPage />);
-    expect(
-      await screen.findByText(/TUportal says your registration time is/),
-    ).toBeTruthy();
+    expect(await screen.findByText("Find it in TUportal.")).toBeTruthy();
     expect(fake.auto.current.scheduledRunAt).toBe("");
-  });
-
-  it("asks to sign in to TUportal when it's signed out", async () => {
-    install({
-      autoRegister: { term: "202703", crns: ["41207"] },
-      registrationTime: { status: "signed-out" },
-    });
-    renderPage(<RegisterPage />);
-    expect(
-      await screen.findByRole("link", { name: "Sign in to TUportal" }),
-    ).toBeTruthy();
   });
 
   it("shows the last run by CRN", async () => {

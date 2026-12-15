@@ -18,6 +18,12 @@ import {
   isSignedInToBanner,
 } from "@/lib/banner-session";
 import {
+  closeSignedInTab,
+  forgetSignInTab,
+  isBannerPage,
+  openBannerSignInTab,
+} from "@/lib/banner-sign-in-tab";
+import {
   AUTO_REG_RUN_STATE_KEY,
   getAutoRegRunState,
   patchAutoRegRunState,
@@ -43,7 +49,6 @@ import * as ssb from "@/lib/ssb-api";
 import { BANNER_PAGES } from "@/lib/temple-urls";
 import { runAudit } from "@/lib/dars-api";
 import { lookUpTranscript } from "@/lib/transcript-api";
-import { lookUpRegistrationTime } from "@/lib/tuportal-api";
 
 /** Fires every minute: the run reminder, and watching Banner while armed. */
 const AUTO_REG_REMINDER_ALARM = "betterssb:autoRegReminder";
@@ -206,12 +211,22 @@ async function handleAutoRegMessage(
     case "AUTOREG_DISARM":
       await patchAutoRegRunState({ armed: false });
       return { success: true };
-    case "AUTOREG_REGISTRATION_TIME": {
-      const { term } = msg.payload;
-      return { success: true, data: await lookUpRegistrationTime(term) };
-    }
     default:
       return unknownMessage(msg);
+  }
+}
+
+/**
+ * An armed run needs the computer awake at its time: an alarm doesn't wake a
+ * sleeping computer, and a sleep past Banner's idle window ends the session.
+ * Chrome holds the request until it's released or the extension unloads, so
+ * it outlives the service worker; a closed laptop lid still sleeps.
+ */
+async function syncKeepAwake(): Promise<void> {
+  if ((await getAutoRegRunState()).armed) {
+    browser.power.requestKeepAwake("system");
+  } else {
+    browser.power.releaseKeepAwake();
   }
 }
 
@@ -332,6 +347,7 @@ async function showConsentBadge(): Promise<void> {
 
 async function handleMessage(
   msg: ExtensionMessage,
+  sender: Browser.runtime.MessageSender,
 ): Promise<ExtensionResponse> {
   if (!(await hasDataConsent())) {
     return { success: false, error: DATA_CONSENT_REQUIRED };
@@ -341,6 +357,10 @@ async function handleMessage(
   switch (msg.type) {
     case "BANNER_STATUS":
       return { success: true, data: await checkBanner() };
+    case "BANNER_OPEN_SIGN_IN":
+      // From the website, its own tab; from the popup, none.
+      await openBannerSignInTab(sender.tab?.id);
+      return { success: true };
     case "DARS_RUN_AUDIT":
       return answerFromTemple(runAudit);
     case "FETCH_RATING":
@@ -353,9 +373,9 @@ async function handleMessage(
 export default defineBackground(() => {
   setUpApiClient();
 
-  onMessage(async (msg, sendResponse) => {
+  onMessage(async (msg, sendResponse, sender) => {
     try {
-      sendResponse(await handleMessage(msg));
+      sendResponse(await handleMessage(msg, sender));
     } catch (err) {
       sendResponse({
         success: false,
@@ -365,6 +385,7 @@ export default defineBackground(() => {
   });
 
   void syncAutoRegRunAlarm();
+  void syncKeepAwake();
   void showConsentBadge();
 
   browser.storage.onChanged.addListener((changes, area) => {
@@ -372,10 +393,20 @@ export default defineBackground(() => {
     if (AUTO_REG_RUN_STATE_KEY in changes || AUTO_REG_QUEUE_KEY in changes) {
       void syncAutoRegRunAlarm();
     }
+    if (AUTO_REG_RUN_STATE_KEY in changes) void syncKeepAwake();
     if (DATA_CONSENT_KEY in changes) void showConsentBadge();
   });
 
   void browser.alarms.create(AUTO_REG_REMINDER_ALARM, { periodInMinutes: 1 });
+
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status !== "complete" || !isBannerPage(tab.url)) return;
+    void closeSignedInTab(
+      tabId,
+      async () => (await checkBanner()) === "connected",
+    );
+  });
+  browser.tabs.onRemoved.addListener((tabId) => void forgetSignInTab(tabId));
 
   browser.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name === AUTO_REG_REMINDER_ALARM) {
