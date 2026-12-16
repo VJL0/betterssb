@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             await engine.dispose()
 
 
-settings = Settings()  # Fail fast on missing or invalid config.
+settings = Settings()
 init_sentry(settings)
 
 app = FastAPI(

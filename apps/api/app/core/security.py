@@ -13,8 +13,6 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
-    # Legacy fallback for frame-ancestors.
-    "X-Frame-Options": "DENY",
 }
 
 

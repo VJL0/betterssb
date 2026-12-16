@@ -7,7 +7,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
-from app.core.config import DatabaseSettings
+from app.core.config import Settings
 from app.core.database import Base
 from app.modules.auth.models import User, UserSession  # noqa: F401 — register models
 from app.modules.seat_tracker.models import SeatWatch  # noqa: F401
@@ -17,7 +17,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-settings = DatabaseSettings()
+settings = Settings()
 # ConfigParser interpolates "%", and passwords in URLs are percent-encoded.
 config.set_main_option(
     "sqlalchemy.url", settings.migration_database_url.replace("%", "%%")

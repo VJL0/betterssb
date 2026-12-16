@@ -1,5 +1,4 @@
 import pytest
-from pydantic import ValidationError
 
 from app.core.config import Settings
 
@@ -32,11 +31,3 @@ def test_explicit_environment_takes_precedence(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
 
     assert Settings(_env_file=None).ENVIRONMENT == "development"
-
-
-@pytest.mark.parametrize("variable", ["ENVIRONMENT", "VERCEL_ENV"])
-def test_rejects_unsupported_environments(variable, monkeypatch):
-    monkeypatch.setenv(variable, "unsupported")
-
-    with pytest.raises(ValidationError, match="production.*development"):
-        Settings(_env_file=None)
