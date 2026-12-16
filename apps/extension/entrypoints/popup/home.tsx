@@ -2,7 +2,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Card } from "@workspace/ui/components/card";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { cn } from "@workspace/ui/lib/utils";
-import type { BannerConnection } from "@workspace/shared/types/store";
+import type { BannerConnection } from "@workspace/shared/lib/banner-connection";
 import { sendMessage } from "@/lib/messaging";
 import {
   useAutoRegister,
@@ -74,9 +74,14 @@ function Status() {
           Sign in to Banner
         </Button>
       )}
-      {snapshot?.armed && (
+      {snapshot?.run.status === "running" && (
         <p className="text-muted-foreground">
-          Auto-register set for {runTime(snapshot.scheduledRunAt)}
+          Auto-register is submitting your classes.
+        </p>
+      )}
+      {snapshot?.run.status === "armed" && (
+        <p className="text-muted-foreground">
+          Auto-register set for {runTime(snapshot.queue.scheduledRunAt)}
         </p>
       )}
     </Card>

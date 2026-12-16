@@ -3,8 +3,9 @@ import type { UIMessage } from "ai";
 import type { ChatRequest } from "@workspace/api-client";
 import { Chat, useChat } from "@ai-sdk/react";
 import { threadTitle } from "@workspace/shared/lib/advisor-context";
-import type { AdvisorThread, LocalStore } from "@workspace/shared/types/store";
-import { useStoreDocument, useStoreState } from "@/lib/store/store-context";
+import type { AdvisorThread } from "@workspace/shared/types/store";
+import type { IndexedDbStore } from "@/lib/store/indexeddb-store";
+import { useStore, useStoreDocument } from "@/lib/store/store-context";
 import {
   advisorTransport,
   messageText,
@@ -20,11 +21,10 @@ type SaveStatus = "saving" | "unsaved" | null;
  * another tab may have saved since, and skips the write once `isStale`.
  */
 async function storeThread(
-  store: LocalStore | null,
+  store: IndexedDbStore,
   thread: AdvisorThread,
   isStale: () => boolean,
 ) {
-  if (!store) throw new Error("Storage unavailable");
   const latest = (await store.get("advisorThreads")) ?? [];
   if (isStale()) return;
   await store.set("advisorThreads", [
@@ -36,7 +36,7 @@ async function storeThread(
 /** AI SDK owns active messages and requests; completed conversations live in our local store. */
 export function useAdvisor() {
   const doc = useStoreDocument("advisorThreads");
-  const storage = useStoreState();
+  const store = useStore();
   const threads = [...(doc.value ?? NO_THREADS)].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   );
@@ -86,7 +86,6 @@ export function useAdvisor() {
     const isStale = () => active.current !== owner || !mounted.current;
     if (isStale()) return;
     setSaveStatus("saving");
-    const store = storage.status === "ready" ? storage.opened.store : null;
     const saved = await storeThread(store, thread, isStale).then(
       () => true,
       () => false,

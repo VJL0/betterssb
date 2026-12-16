@@ -77,7 +77,7 @@ export default function PrivacyPage() {
         <Section title="The website">
           <List
             items={[
-              "Saved in your browser: plans, settings, your audit and transcript and advisor chats stay in this browser (or in the extension, once it's installed). Export or delete them from Settings.",
+              "Saved in your browser: plans, settings, your audit and transcript and advisor chats stay in this browser. Export or delete them from Settings.",
               "Audits and transcripts: when you upload one or run an audit, our server reads it to show your progress and doesn't keep it.",
               "Advisor: your messages and the plan, audit or transcript you choose to share are sent to Google's Gemini API to write the reply.",
               "Seat tracker sign-in: signing in with Google stores your Google email, name, profile picture link and account ID, the classes you watch, and for each signed-in browser its user agent and IP address. We email you at your Google address when a seat opens.",

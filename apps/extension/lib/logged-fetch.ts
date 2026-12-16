@@ -1,11 +1,25 @@
 import {
   addRequest,
+  isRequestLog,
   loggableUrl,
   type LoggedRequest,
 } from "@workspace/shared/lib/request-log";
-import { extensionStore } from "./local-store";
+import type { RequestLog } from "@workspace/shared/types/request-log";
+import * as extensionLocalStorage from "./extension-local-storage";
+
+export const REQUEST_LOG_KEY = "betterssb:requestLog";
 
 let pendingWrite: Promise<void> = Promise.resolve();
+
+/** The requests the popup lists, or null before the first one. */
+export async function getRequestLog(): Promise<RequestLog | null> {
+  const saved = await extensionLocalStorage.get(REQUEST_LOG_KEY);
+  return isRequestLog(saved) ? saved : null;
+}
+
+export async function saveRequestLog(log: RequestLog): Promise<void> {
+  await extensionLocalStorage.set(REQUEST_LOG_KEY, log);
+}
 
 /**
  * Adds one request to the log the popup shows. Writes run one after another,
@@ -14,11 +28,8 @@ let pendingWrite: Promise<void> = Promise.resolve();
 function logRequest(request: LoggedRequest): void {
   pendingWrite = pendingWrite
     .then(async () => {
-      const log = await extensionStore.get("requestLog");
-      await extensionStore.set(
-        "requestLog",
-        addRequest(log, request, new Date().toISOString()),
-      );
+      const log = await getRequestLog();
+      await saveRequestLog(addRequest(log, request, new Date().toISOString()));
     })
     // A failed write loses one entry; it never fails the request or the next entry.
     .catch(() => undefined);

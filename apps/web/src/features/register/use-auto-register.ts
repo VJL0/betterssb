@@ -13,7 +13,6 @@ import {
   type SectionSummary,
 } from "@workspace/api-client";
 import { getSectionQueryKey } from "@workspace/api-client/query";
-import type { AutoRegQueue } from "@workspace/shared/types/auto-reg";
 import {
   armAutoRegister,
   disarmAutoRegister,
@@ -54,7 +53,7 @@ const AUTO_REGISTER_KEY = autoRegisterOptions.queryKey;
  */
 export function useAutoRegister(extensionInstalled: boolean) {
   const queryClient = useQueryClient();
-  // Returned so each mutation stays pending until the refetch lands.
+  // Successful writes already announce AUTOREG_CHANGED.
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: AUTO_REGISTER_KEY });
 
@@ -75,11 +74,11 @@ export function useAutoRegister(extensionInstalled: boolean) {
   const save = useMutation({
     mutationFn: saveAutoRegisterQueue,
     // The queue shows the edit at once; a refusal puts it back.
-    onMutate: async (queue: AutoRegQueue) => {
+    onMutate: async (queue) => {
       await queryClient.cancelQueries({ queryKey: AUTO_REGISTER_KEY });
       const before = queryClient.getQueryData(AUTO_REGISTER_KEY);
       if (before) {
-        queryClient.setQueryData(AUTO_REGISTER_KEY, { ...before, ...queue });
+        queryClient.setQueryData(AUTO_REGISTER_KEY, { ...before, queue });
       }
       return { before };
     },
@@ -87,13 +86,13 @@ export function useAutoRegister(extensionInstalled: boolean) {
       if (onMutateResult?.before) {
         queryClient.setQueryData(AUTO_REGISTER_KEY, onMutateResult.before);
       }
+      return refresh();
     },
-    onSettled: refresh,
   });
-  const arm = useMutation({ mutationFn: armAutoRegister, onSettled: refresh });
+  const arm = useMutation({ mutationFn: armAutoRegister, onError: refresh });
   const disarm = useMutation({
     mutationFn: disarmAutoRegister,
-    onSettled: refresh,
+    onError: refresh,
   });
 
   return { snapshot, save, arm, disarm };

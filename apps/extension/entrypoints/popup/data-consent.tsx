@@ -1,6 +1,6 @@
 import { Button } from "@workspace/ui/components/button";
 import { Card } from "@workspace/ui/components/card";
-import { giveDataConsent } from "@/lib/data-consent";
+import { grantDataConsent } from "@/lib/data-consent";
 import { openWeb } from "./lib/open-web";
 
 /** Every kind of user data the extension handles; keep it in step with the website's privacy policy. */
@@ -47,7 +47,7 @@ export function DataConsent() {
           ))}
         </dl>
       </Card>
-      <Button className="w-full" onClick={() => void giveDataConsent()}>
+      <Button className="w-full" onClick={() => void grantDataConsent()}>
         Agree
       </Button>
       <Button

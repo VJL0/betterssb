@@ -6,13 +6,13 @@ import {
 } from "@workspace/shared/lib/auto-reg-batch-result";
 import { armProblem } from "@workspace/shared/lib/auto-reg-queue";
 import { matchingProfile } from "@workspace/shared/lib/instructors";
-import type {
-  AutoRegQueue,
-  AutoRegSnapshot,
-} from "@workspace/shared/types/auto-reg";
-import type { BannerConnection } from "@workspace/shared/types/store";
+import type { BannerConnection } from "@workspace/shared/lib/banner-connection";
 import { setUpApiClient } from "@/lib/api-client";
 import { submitWithRetry } from "@/lib/auto-reg-retry";
+import {
+  getShowBannerRatings,
+  setShowBannerRatings,
+} from "@/lib/banner-ratings";
 import {
   BANNER_CONNECTION_KEY,
   isSignedInToBanner,
@@ -24,45 +24,35 @@ import {
   openBannerSignInTab,
 } from "@/lib/banner-sign-in-tab";
 import {
-  AUTO_REG_RUN_STATE_KEY,
-  getAutoRegRunState,
-  patchAutoRegRunState,
-  type AutoRegRunState,
-} from "@/lib/auto-reg-run-state";
-import {
-  AUTO_REG_QUEUE_KEY,
-  getAutoRegQueue,
-  saveAutoRegQueue,
-} from "@/lib/auto-reg-queue-storage";
+  AUTO_REG_STATE_KEY,
+  getAutoRegState,
+  updateAutoRegState,
+} from "@/lib/auto-reg-storage";
 import {
   DATA_CONSENT_KEY,
   DATA_CONSENT_REQUIRED,
   hasDataConsent,
+  migrateDataConsent,
 } from "@/lib/data-consent";
 import {
-  onMessage,
   sendTabMessage,
   type ExtensionMessage,
   type ExtensionResponse,
 } from "@/lib/messaging";
 import * as ssb from "@/lib/ssb-api";
+import * as extensionLocalStorage from "@/lib/extension-local-storage";
 import { BANNER_PAGES } from "@/lib/temple-urls";
 import { runAudit } from "@/lib/dars-api";
 import { lookUpTranscript } from "@/lib/transcript-api";
 
-/** Fires every minute: the run reminder, and watching Banner while armed. */
-const AUTO_REG_REMINDER_ALARM = "betterssb:autoRegReminder";
-const AUTO_REG_REMINDER_LEAD_MINUTES = 5;
+/** Fires every minute to check and refresh Banner's session while armed. */
+const BANNER_SESSION_CHECK_ALARM = "betterssb:bannerSessionCheck";
 const AUTO_REG_RUN_ALARM = "betterssb:autoRegRun";
-const AUTO_REG_REMINDER_NOTIFICATION = "betterssb:autoRegReminder";
 const AUTO_REG_DONE_NOTIFICATION = "betterssb:autoRegDone";
 const AUTO_REG_FAILED_NOTIFICATION = "betterssb:autoRegFailed";
 const BANNER_SIGNED_OUT_NOTIFICATION = "betterssb:bannerSignedOut";
 
-const NOTIFICATION_ICON = "icon/128.png";
-/** On the toolbar icon until the student agrees to the popup's data disclosure. */
-const CONSENT_NEEDED_BADGE = "!";
-const NOTIFICATION_MESSAGE_MAX_LENGTH = 220;
+let submissionInProgress = false;
 
 function unknownMessage(msg: ExtensionMessage): ExtensionResponse {
   return { success: false, error: `Unknown message type: ${msg.type}` };
@@ -71,9 +61,9 @@ function unknownMessage(msg: ExtensionMessage): ExtensionResponse {
 function notify(id: string, title: string, message: string): void {
   void browser.notifications.create(id, {
     type: "basic",
-    iconUrl: NOTIFICATION_ICON,
+    iconUrl: "icon/128.png",
     title,
-    message: message.slice(0, NOTIFICATION_MESSAGE_MAX_LENGTH),
+    message: message.slice(0, 220),
     priority: 2,
   });
 }
@@ -91,29 +81,9 @@ async function answerFromTemple(
   }
 }
 
-async function handleBannerMessage(
-  msg: ExtensionMessage,
-): Promise<ExtensionResponse> {
-  switch (msg.type) {
-    case "SSB_REG_GET_TERMS":
-      return answerFromTemple(() => ssb.getRegistrationTerms());
-    case "SSB_REG_GET_PLANS": {
-      const { term } = msg.payload;
-      return answerFromTemple(async () => {
-        await ssb.openRegistration(term);
-        return ssb.getPlans();
-      });
-    }
-    case "SSB_GET_TRANSCRIPT":
-      return answerFromTemple(lookUpTranscript);
-    default:
-      return unknownMessage(msg);
-  }
-}
-
 /** An armed run submits through Banner, so a sign-out is worth interrupting for. */
 async function warnArmedSignOut(): Promise<void> {
-  if (!(await getAutoRegRunState()).armed) return;
+  if ((await getAutoRegState()).run.status === "idle") return;
   notify(
     BANNER_SIGNED_OUT_NOTIFICATION,
     "Banner signed you out",
@@ -131,10 +101,9 @@ async function checkBanner(): Promise<BannerConnection> {
     (signedIn): BannerConnection => (signedIn ? "connected" : "signed-out"),
     (): BannerConnection => "not-connected",
   );
-  const stored = await browser.storage.local.get(BANNER_CONNECTION_KEY);
-  const before: unknown = stored[BANNER_CONNECTION_KEY];
+  const before = await extensionLocalStorage.get(BANNER_CONNECTION_KEY);
   if (before === connection) return connection;
-  await browser.storage.local.set({ [BANNER_CONNECTION_KEY]: connection });
+  await extensionLocalStorage.set(BANNER_CONNECTION_KEY, connection);
   if (before === "connected" && connection === "signed-out") {
     await warnArmedSignOut();
   }
@@ -167,49 +136,43 @@ async function restartBannerPageTimers(): Promise<void> {
  * (docs/ssb-login-system.md, "How the extension uses this").
  */
 async function watchBannerWhileArmed(): Promise<void> {
-  if (!(await getAutoRegRunState()).armed) return;
+  if ((await getAutoRegState()).run.status === "idle") return;
   if ((await checkBanner()) !== "connected") return;
   await restartBannerPageTimers();
 }
 
-function snapshotOf(
-  queue: AutoRegQueue,
-  run: AutoRegRunState,
-): AutoRegSnapshot {
-  return { ...queue, armed: run.armed, lastResult: run.lastResult };
-}
-
-/**
- * Auto-register requests from the website (through the web bridge) and the
- * popup. Arming is checked here, so no caller can arm an incomplete queue.
- */
 async function handleAutoRegMessage(
   msg: ExtensionMessage,
 ): Promise<ExtensionResponse> {
-  const queue = await getAutoRegQueue();
-  const run = await getAutoRegRunState();
   switch (msg.type) {
     case "AUTOREG_GET":
-      return { success: true, data: snapshotOf(queue, run) };
+      return { success: true, data: await getAutoRegState() };
     case "AUTOREG_SAVE_QUEUE": {
-      if (run.armed) {
-        return {
-          success: false,
-          error: "Turn off auto-register to change your classes.",
-        };
-      }
-      await saveAutoRegQueue(msg.payload.queue);
+      const { term, crns, scheduledRunAt } = msg.payload.queue;
+      await updateAutoRegState((state) => {
+        if (state.run.status !== "idle") {
+          throw new Error("Turn off auto-register to change your classes.");
+        }
+        return { ...state, queue: { term, crns, scheduledRunAt } };
+      });
       return { success: true };
     }
-    case "AUTOREG_ARM": {
-      const problem = armProblem(queue, Date.now());
-      if (problem) return { success: false, error: problem };
-      await patchAutoRegRunState({ armed: true, dedupeRunKey: "" });
+    case "AUTOREG_ARM":
+      await updateAutoRegState((state) => {
+        if (submissionInProgress || state.run.status === "running") {
+          throw new Error("Auto-register is still submitting your classes.");
+        }
+        const problem = armProblem(state.queue, Date.now());
+        if (problem) throw new Error(problem);
+        return { ...state, run: { ...state.run, status: "armed" } };
+      });
       await watchBannerWhileArmed();
       return { success: true };
-    }
     case "AUTOREG_DISARM":
-      await patchAutoRegRunState({ armed: false });
+      await updateAutoRegState((state) => ({
+        ...state,
+        run: { ...state.run, status: "idle" },
+      }));
       return { success: true };
     default:
       return unknownMessage(msg);
@@ -223,7 +186,7 @@ async function handleAutoRegMessage(
  * it outlives the service worker; a closed laptop lid still sleeps.
  */
 async function syncKeepAwake(): Promise<void> {
-  if ((await getAutoRegRunState()).armed) {
+  if ((await getAutoRegState()).run.status !== "idle") {
     browser.power.requestKeepAwake("system");
   } else {
     browser.power.releaseKeepAwake();
@@ -232,19 +195,21 @@ async function syncKeepAwake(): Promise<void> {
 
 /** Sets the one-shot run alarm; the queue is submitted only from it. */
 async function syncAutoRegRunAlarm(): Promise<void> {
-  await browser.alarms.clear(AUTO_REG_RUN_ALARM);
-  const { armed } = await getAutoRegRunState();
-  const { scheduledRunAt } = await getAutoRegQueue();
-  if (!armed || !scheduledRunAt) return;
+  const { run, queue } = await getAutoRegState();
+  const when = new Date(queue.scheduledRunAt).getTime();
 
-  const when = new Date(scheduledRunAt).getTime();
-  if (!Number.isFinite(when) || when <= Date.now()) return;
+  if (run.status !== "armed" || !Number.isFinite(when)) {
+    await browser.alarms.clear(AUTO_REG_RUN_ALARM);
+    return;
+  }
 
-  await browser.alarms.create(AUTO_REG_RUN_ALARM, { when });
-}
+  // A due alarm may be the event that just woke this worker.
+  if (when <= Date.now()) return;
 
-function minutesUntil(iso: string): number {
-  return (new Date(iso).getTime() - Date.now()) / 60_000;
+  const alarm = await browser.alarms.get(AUTO_REG_RUN_ALARM);
+  if (alarm?.scheduledTime !== when) {
+    await browser.alarms.create(AUTO_REG_RUN_ALARM, { when });
+  }
 }
 
 function isDue(scheduledRunAt: string): boolean {
@@ -252,59 +217,36 @@ function isDue(scheduledRunAt: string): boolean {
   return Number.isFinite(at) && at <= Date.now();
 }
 
-/** Stable idempotency key for one run of a queue (time + term + CRNs). */
-function dedupeRunKeyOf(queue: AutoRegQueue): string {
-  return `${queue.scheduledRunAt}|${queue.term}|${queue.crns.join(",")}`;
-}
-
-/** Notifies once when an armed run is a few minutes away. */
-async function remindBeforeAutoRegRun(): Promise<void> {
-  const { armed, reminderForScheduledRunAt } = await getAutoRegRunState();
-  if (!armed) return;
-
-  const { scheduledRunAt } = await getAutoRegQueue();
-  if (!scheduledRunAt || reminderForScheduledRunAt === scheduledRunAt) return;
-
-  const minutesLeft = minutesUntil(scheduledRunAt);
-  if (!(minutesLeft > 0 && minutesLeft <= AUTO_REG_REMINDER_LEAD_MINUTES))
-    return;
-
-  await patchAutoRegRunState({ reminderForScheduledRunAt: scheduledRunAt });
-  const shownMinutes = Math.ceil(minutesLeft);
-  notify(
-    AUTO_REG_REMINDER_NOTIFICATION,
-    "Registration starts soon",
-    `Your registration time starts in about ${shownMinutes} minute${shownMinutes === 1 ? "" : "s"}.`,
-  );
-}
-
 async function finishAutoRegRun(
   record: AutoRegBatchResultRecord,
 ): Promise<void> {
-  await patchAutoRegRunState({ lastResult: record, armed: false });
-  await browser.alarms.clear(AUTO_REG_RUN_ALARM);
+  await updateAutoRegState((state) => ({
+    ...state,
+    run: { status: "idle", lastResult: record },
+  }));
 }
 
 /**
- * Submits the armed queue to Banner, retrying while Banner errors, and
- * records the outcome. The run key keeps the alarm from starting it twice.
+ * Submits the armed queue to Banner and records the outcome.
  */
 async function submitAutoRegQueue(): Promise<void> {
-  const run = await getAutoRegRunState();
-  if (!run.armed) return;
-
-  const queue = await getAutoRegQueue();
-  if (!isDue(queue.scheduledRunAt) || !queue.term || queue.crns.length === 0) {
-    return;
-  }
-
-  const dedupeRunKey = dedupeRunKeyOf(queue);
-  if (run.dedupeRunKey === dedupeRunKey) return;
-  await patchAutoRegRunState({ dedupeRunKey });
+  const started = await updateAutoRegState((state) => {
+    if (
+      state.run.status !== "armed" ||
+      !isDue(state.queue.scheduledRunAt) ||
+      !state.queue.term ||
+      state.queue.crns.length === 0
+    ) {
+      return null;
+    }
+    return { ...state, run: { ...state.run, status: "running" } };
+  });
+  if (!started) return;
+  const { term, crns } = started.queue;
 
   const outcome = await submitWithRetry(
-    () => ssb.executeRegistrationSubmit(queue.term, queue.crns),
-    async () => (await getAutoRegRunState()).armed,
+    () => ssb.executeRegistrationSubmit(term, crns),
+    async () => (await getAutoRegState()).run.status === "running",
   );
   if (outcome.status === "stopped") return;
   const at = new Date().toISOString();
@@ -320,12 +262,7 @@ async function submitAutoRegQueue(): Promise<void> {
   }
 
   const { batchResponse, stagingFailures } = outcome.result;
-  const record = buildResultRecord(
-    batchResponse,
-    queue.crns,
-    stagingFailures,
-    at,
-  );
+  const record = buildResultRecord(batchResponse, crns, stagingFailures, at);
   await finishAutoRegRun(record);
   notify(
     AUTO_REG_DONE_NOTIFICATION,
@@ -341,7 +278,7 @@ async function fetchRating(name: string): Promise<ExtensionResponse> {
 
 /** Points the student to the popup's data disclosure until they agree to it. */
 async function showConsentBadge(): Promise<void> {
-  const text = (await hasDataConsent()) ? "" : CONSENT_NEEDED_BADGE;
+  const text = (await hasDataConsent()) ? "" : "!";
   await browser.action.setBadgeText({ text });
 }
 
@@ -349,10 +286,17 @@ async function handleMessage(
   msg: ExtensionMessage,
   sender: Browser.runtime.MessageSender,
 ): Promise<ExtensionResponse> {
+  // The display preference is local. Only looking up ratings requires consent.
+  if (msg.type === "BANNER_RATINGS_GET") {
+    return { success: true, data: await getShowBannerRatings() };
+  }
+  if (msg.type === "BANNER_RATINGS_SET") {
+    await setShowBannerRatings(msg.payload.show);
+    return { success: true };
+  }
   if (!(await hasDataConsent())) {
     return { success: false, error: DATA_CONSENT_REQUIRED };
   }
-  if (msg.type.startsWith("SSB_")) return handleBannerMessage(msg);
   if (msg.type.startsWith("AUTOREG_")) return handleAutoRegMessage(msg);
   switch (msg.type) {
     case "BANNER_STATUS":
@@ -361,6 +305,17 @@ async function handleMessage(
       // From the website, its own tab; from the popup, none.
       await openBannerSignInTab(sender.tab?.id);
       return { success: true };
+    case "BANNER_REG_TERMS":
+      return answerFromTemple(() => ssb.getRegistrationTerms());
+    case "BANNER_REG_PLANS": {
+      const { term } = msg.payload;
+      return answerFromTemple(async () => {
+        await ssb.openRegistration(term);
+        return ssb.getPlans();
+      });
+    }
+    case "BANNER_TRANSCRIPT":
+      return answerFromTemple(lookUpTranscript);
     case "DARS_RUN_AUDIT":
       return answerFromTemple(runAudit);
     case "FETCH_RATING":
@@ -373,31 +328,53 @@ async function handleMessage(
 export default defineBackground(() => {
   setUpApiClient();
 
-  onMessage(async (msg, sendResponse, sender) => {
-    try {
-      sendResponse(await handleMessage(msg, sender));
-    } catch (err) {
-      sendResponse({
-        success: false,
-        error: err instanceof Error ? err.message : "Background script error",
-      });
-    }
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    if (reason === "update") void migrateDataConsent();
   });
 
-  void syncAutoRegRunAlarm();
-  void syncKeepAwake();
+  browser.runtime.onMessage.addListener(
+    (msg: ExtensionMessage, sender, sendResponse) => {
+      void handleMessage(msg, sender).then(sendResponse, (err: unknown) => {
+        sendResponse({
+          success: false,
+          error: err instanceof Error ? err.message : "Background script error",
+        });
+      });
+      return true;
+    },
+  );
+
+  // A prior worker can disappear after sending the request but before saving its result.
+  void updateAutoRegState((state) =>
+    state.run.status === "running"
+      ? {
+          ...state,
+          run: {
+            status: "idle",
+            lastResult: failedResultRecord(
+              "Auto-register was interrupted. Check Banner to see which classes registered.",
+              new Date().toISOString(),
+            ),
+          },
+        }
+      : null,
+  ).then(() => {
+    void syncAutoRegRunAlarm();
+    void syncKeepAwake();
+  });
   void showConsentBadge();
 
-  browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
-    if (AUTO_REG_RUN_STATE_KEY in changes || AUTO_REG_QUEUE_KEY in changes) {
+  browser.storage.local.onChanged.addListener((changes) => {
+    if (AUTO_REG_STATE_KEY in changes) {
       void syncAutoRegRunAlarm();
+      void syncKeepAwake();
     }
-    if (AUTO_REG_RUN_STATE_KEY in changes) void syncKeepAwake();
     if (DATA_CONSENT_KEY in changes) void showConsentBadge();
   });
 
-  void browser.alarms.create(AUTO_REG_REMINDER_ALARM, { periodInMinutes: 1 });
+  void browser.alarms.create(BANNER_SESSION_CHECK_ALARM, {
+    periodInMinutes: 1,
+  });
 
   browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.status !== "complete" || !isBannerPage(tab.url)) return;
@@ -409,9 +386,15 @@ export default defineBackground(() => {
   browser.tabs.onRemoved.addListener((tabId) => void forgetSignInTab(tabId));
 
   browser.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name === AUTO_REG_REMINDER_ALARM) {
-      await remindBeforeAutoRegRun();
+    if (alarm.name === BANNER_SESSION_CHECK_ALARM) {
       await watchBannerWhileArmed();
-    } else if (alarm.name === AUTO_REG_RUN_ALARM) await submitAutoRegQueue();
+    } else if (alarm.name === AUTO_REG_RUN_ALARM && !submissionInProgress) {
+      submissionInProgress = true;
+      try {
+        await submitAutoRegQueue();
+      } finally {
+        submissionInProgress = false;
+      }
+    }
   });
 });

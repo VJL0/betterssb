@@ -2,20 +2,21 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
-import type { AutoRegSnapshot } from "@workspace/shared/types/auto-reg";
-import type { BannerConnection } from "@workspace/shared/types/store";
+import type { AutoRegState } from "@workspace/shared/types/auto-reg";
+import type { BannerConnection } from "@workspace/shared/lib/banner-connection";
 import { axeViolations } from "@workspace/ui/test/axe";
-import { giveDataConsent } from "@/lib/data-consent";
-import { extensionStore } from "@/lib/local-store";
+import {
+  DATA_CONSENT_KEY,
+  grantDataConsent,
+  migrateDataConsent,
+} from "@/lib/data-consent";
+import { saveRequestLog } from "@/lib/logged-fetch";
 import { BANNER_ORIGIN } from "@/lib/temple-urls";
 import { answerBackground, renderPopup } from "./popup";
 
-const NOT_ARMED: AutoRegSnapshot = {
-  term: "202703",
-  crns: [],
-  scheduledRunAt: "",
-  armed: false,
-  lastResult: null,
+const NOT_ARMED: AutoRegState = {
+  queue: { term: "202703", crns: [], scheduledRunAt: "" },
+  run: { status: "idle", lastResult: null },
 };
 
 function background({
@@ -23,7 +24,7 @@ function background({
   snapshot = {},
 }: {
   banner?: BannerConnection;
-  snapshot?: Partial<AutoRegSnapshot>;
+  snapshot?: Partial<AutoRegState>;
 } = {}) {
   return answerBackground({
     AUTOREG_GET: () => ({ ...NOT_ARMED, ...snapshot }),
@@ -41,6 +42,19 @@ describe("data disclosure", () => {
     ).toBeTruthy();
     expect(sent).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Agree" }));
+    expect(await screen.findByText("Signed in to Banner")).toBeTruthy();
+    expect(await fakeBrowser.storage.local.get(DATA_CONSENT_KEY)).toEqual({
+      [DATA_CONSENT_KEY]: true,
+    });
+  });
+
+  it("carries consent forward from the timestamp format after an update", async () => {
+    await fakeBrowser.storage.local.set({
+      [DATA_CONSENT_KEY]: "2026-12-01T12:00:00.000Z",
+    });
+    await migrateDataConsent();
+    background();
+    renderPopup();
     expect(await screen.findByText("Signed in to Banner")).toBeTruthy();
   });
 
@@ -67,7 +81,7 @@ describe("data disclosure", () => {
 
 describe("popup", () => {
   beforeEach(async () => {
-    await giveDataConsent();
+    await grantDataConsent();
   });
 
   it("shows the Banner sign-in and opens the website", async () => {
@@ -94,9 +108,12 @@ describe("popup", () => {
   it("shows when an armed run will register", async () => {
     background({
       snapshot: {
-        armed: true,
-        crns: ["41207"],
-        scheduledRunAt: "2030-11-14T07:00",
+        queue: {
+          term: "202703",
+          crns: ["41207"],
+          scheduledRunAt: "2030-11-14T07:00",
+        },
+        run: { status: "armed", lastResult: null },
       },
     });
     renderPopup();
@@ -112,7 +129,7 @@ describe("popup", () => {
       date.setHours(hour, minute, 0, 0);
       return date.toISOString();
     };
-    await extensionStore.set("requestLog", {
+    await saveRequestLog({
       updatedAt: today(14, 14),
       entries: [
         {

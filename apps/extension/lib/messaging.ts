@@ -1,24 +1,13 @@
-import type { AutoRegQueue } from "@workspace/shared/types/auto-reg";
-
-type NoPayload = Record<string, never>;
+import type {
+  BridgeRequestPayloads,
+  BridgeResponse,
+} from "@workspace/shared/lib/bridge";
 
 /** Each message type's payload; `switch (msg.type)` narrows `msg.payload` to it. */
-export interface MessagePayloads {
+export interface MessagePayloads extends BridgeRequestPayloads {
   FETCH_RATING: { name: string };
-  // Banner calls, made by the background with the student's cookies.
-  SSB_REG_GET_TERMS: NoPayload;
-  SSB_REG_GET_PLANS: { term: string };
-  SSB_GET_TRANSCRIPT: NoPayload;
   /** To a Banner tab: restart the page's own idle-logout timer. */
-  BANNER_RESTART_TIMER: NoPayload;
-  DARS_RUN_AUDIT: NoPayload;
-  BANNER_STATUS: NoPayload;
-  /** Opens Banner's sign-in in a tab that closes itself once signed in. */
-  BANNER_OPEN_SIGN_IN: NoPayload;
-  AUTOREG_GET: NoPayload;
-  AUTOREG_SAVE_QUEUE: { queue: AutoRegQueue };
-  AUTOREG_ARM: NoPayload;
-  AUTOREG_DISARM: NoPayload;
+  BANNER_RESTART_TIMER: Record<string, never>;
 }
 
 export type MessageType = keyof MessagePayloads;
@@ -28,14 +17,25 @@ export type ExtensionMessage<K extends MessageType = MessageType> = {
   [T in K]: { type: T; payload: MessagePayloads[T] };
 }[K];
 
-export interface ExtensionResponse {
-  success: boolean;
-  data?: unknown;
-  error?: string;
-}
+export type ExtensionResponse = Omit<BridgeResponse, "source" | "dir" | "id">;
 
 export function sendMessage(msg: ExtensionMessage): Promise<ExtensionResponse> {
   return browser.runtime.sendMessage<ExtensionMessage, ExtensionResponse>(msg);
+}
+
+/** Asks the background worker for data and validates the reply at the boundary. */
+export async function askBackground<T>(
+  msg: ExtensionMessage,
+  isReply: (data: unknown) => data is T,
+): Promise<T> {
+  const response = await sendMessage(msg);
+  if (!response?.success) {
+    throw new Error(response?.error ?? "The extension didn't respond.");
+  }
+  if (!isReply(response.data)) {
+    throw new Error("The extension sent an unexpected reply.");
+  }
+  return response.data;
 }
 
 export function sendTabMessage(
@@ -45,25 +45,5 @@ export function sendTabMessage(
   return browser.tabs.sendMessage<ExtensionMessage, ExtensionResponse>(
     tabId,
     msg,
-  );
-}
-
-/** Listens for extension messages, in the background or a content script. */
-export function onMessage(
-  handler: (
-    msg: ExtensionMessage,
-    sendResponse: (res: ExtensionResponse) => void,
-    sender: Browser.runtime.MessageSender,
-  ) => void,
-): void {
-  browser.runtime.onMessage.addListener(
-    (
-      message: ExtensionMessage,
-      sender: Browser.runtime.MessageSender,
-      sendResponse: (res: ExtensionResponse) => void,
-    ) => {
-      handler(message, sendResponse, sender);
-      return true;
-    },
   );
 }

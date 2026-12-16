@@ -1,7 +1,6 @@
 /**
- * Documents in the local-first store. The web app keeps them in IndexedDB; with
- * the extension installed, both read and write the extension's
- * chrome.storage.local through the bridge, so guest data is shared.
+ * Documents in the website's local-first store, kept in the browser's
+ * IndexedDB. The extension keeps only its own data in chrome.storage.local.
  */
 import type {
   Audit,
@@ -84,8 +83,6 @@ export interface UserSettings {
   startTerm: string | null;
   program: SelectedProgram | null;
   keyboardShortcuts: boolean;
-  /** Ratings on Banner's own pages. */
-  bannerOverlay: boolean;
   updatedAt: string;
 }
 
@@ -125,28 +122,8 @@ export interface PlanPreferences {
   updatedAt: string;
 }
 
-/** One request the extension sent: to Banner or DARS with the student's sign-in, or to the BetterSSB API. */
-export interface RequestLogEntry {
-  method: string;
-  /** The full URL, minus the cache-busting and session-id parameters. */
-  url: string;
-  /** The HTTP status; 0 for a redirect Banner wasn't followed through, null when it never answered. */
-  status: number | null;
-  /** When it was sent, or the latest of the repeats `count` stands for. */
-  at: string;
-  /** How many identical requests this entry stands for, when more than one. */
-  count?: number;
-}
-
-/** The extension's requests, newest first. Only the extension writes it. */
-export interface RequestLog {
-  entries: RequestLogEntry[];
-  updatedAt: string;
-}
-
 export interface StoreDocuments {
   settings: UserSettings;
-  requestLog: RequestLog;
   audit: StoredAudit;
   transcript: StoredTranscript;
   advisorThreads: AdvisorThread[];
@@ -155,17 +132,3 @@ export interface StoreDocuments {
 }
 
 export type StoreKey = keyof StoreDocuments;
-
-export type StoreDocument = StoreDocuments[StoreKey];
-
-export interface LocalStore {
-  get<K extends StoreKey>(key: K): Promise<StoreDocuments[K] | null>;
-  set<K extends StoreKey>(key: K, value: StoreDocuments[K]): Promise<void>;
-  delete(key: StoreKey): Promise<void>;
-  keys(): Promise<StoreKey[]>;
-  /** Called with the key whenever a document changes, here or in another tab. */
-  subscribe(listener: (key: StoreKey) => void): () => void;
-}
-
-/** Banner connection, which only the extension can see. */
-export type BannerConnection = "connected" | "not-connected" | "signed-out";

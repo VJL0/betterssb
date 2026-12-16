@@ -6,6 +6,7 @@ import {
   CircleXIcon,
 } from "lucide-react";
 import { countdown } from "@workspace/shared/lib/auto-reg-queue";
+import type { AutoRegState } from "@workspace/shared/types/auto-reg";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,7 +47,7 @@ const CHECK_ICON = {
 } as const satisfies Record<CheckState, unknown>;
 
 interface ArmPanelProps {
-  armed: boolean;
+  status: AutoRegState["run"]["status"];
   scheduledRunAt: string;
   crnCount: number;
   checks: readonly ArmCheck[];
@@ -72,7 +73,7 @@ function Countdown({ target }: { target: number }) {
 }
 
 export function ArmPanel({
-  armed,
+  status,
   scheduledRunAt,
   crnCount,
   checks,
@@ -82,6 +83,8 @@ export function ArmPanel({
   onDisarm,
 }: ArmPanelProps) {
   const [open, setOpen] = useState(false);
+  const armed = status !== "idle";
+  const running = status === "running";
   const target = scheduledRunAt ? new Date(scheduledRunAt).getTime() : NaN;
   const when = scheduledRunAt ? formatDateTime(scheduledRunAt) : null;
   const sections = `${crnCount} ${crnCount === 1 ? "CRN" : "CRNs"}`;
@@ -107,16 +110,16 @@ export function ArmPanel({
               armed ? "bg-success" : "bg-primary-foreground/50",
             )}
           />
-          {armed ? "On" : "Off"}
+          {running ? "Registering" : armed ? "On" : "Off"}
         </h2>
-        {when && (
+        {when && !running && (
           <span className="text-sm text-primary-foreground/80">
             Registers you {when}
           </span>
         )}
       </div>
 
-      {Number.isFinite(target) && <Countdown target={target} />}
+      {!running && Number.isFinite(target) && <Countdown target={target} />}
 
       <ul aria-label="Before turning on" className="grid gap-2 sm:grid-cols-2">
         {checks.map((check) => {

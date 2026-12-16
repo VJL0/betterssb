@@ -5,14 +5,13 @@ import {
   useQueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { isAutoRegSnapshot } from "@workspace/shared/lib/auto-reg-queue";
-import { isBannerConnection } from "@workspace/shared/lib/store";
-import { AUTO_REG_RUN_STATE_KEY } from "@/lib/auto-reg-run-state";
-import { AUTO_REG_QUEUE_KEY } from "@/lib/auto-reg-queue-storage";
+import { isAutoRegState } from "@workspace/shared/lib/auto-reg-queue";
+import { isBannerConnection } from "@workspace/shared/lib/banner-connection";
+import { AUTO_REG_STATE_KEY } from "@/lib/auto-reg-storage";
 import { BANNER_CONNECTION_KEY } from "@/lib/banner-session";
-import { askBackground } from "@/lib/ask-background";
+import { askBackground } from "@/lib/messaging";
 
-const AUTO_REGISTER_STORAGE = [AUTO_REG_RUN_STATE_KEY, AUTO_REG_QUEUE_KEY];
+const AUTO_REGISTER_STORAGE = [AUTO_REG_STATE_KEY];
 const BANNER_CONNECTION_STORAGE = [BANNER_CONNECTION_KEY];
 /** Each check asks Banner, so an open popup rechecks this often. */
 const BANNER_RECHECK_MS = 30_000;
@@ -37,7 +36,7 @@ function useRefetchOnStorageChange(
 const autoRegisterOptions = queryOptions({
   queryKey: ["autoRegister"],
   queryFn: () =>
-    askBackground({ type: "AUTOREG_GET", payload: {} }, isAutoRegSnapshot),
+    askBackground({ type: "AUTOREG_GET", payload: {} }, isAutoRegState),
 });
 
 const bannerConnectionOptions = queryOptions({

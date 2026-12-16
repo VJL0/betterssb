@@ -27,7 +27,7 @@ export function renderPage(
   });
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <StoreProvider open={async () => ({ store, location: "browser" })}>
+      <StoreProvider store={store}>
         <TooltipProvider>{element}</TooltipProvider>
       </StoreProvider>
     </QueryClientProvider>,

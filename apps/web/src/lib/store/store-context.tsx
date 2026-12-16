@@ -6,56 +6,29 @@ import {
   type ReactNode,
 } from "react";
 import type { StoreDocuments, StoreKey } from "@workspace/shared/types/store";
-import { openStore, type OpenedStore } from "./open-store";
+import { IndexedDbStore } from "./indexeddb-store";
 
-type StoreState =
-  | { status: "opening" }
-  | { status: "ready"; opened: OpenedStore }
-  | { status: "error"; error: Error };
-
-const StoreContext = createContext<StoreState | null>(null);
+const StoreContext = createContext<IndexedDbStore | null>(null);
 
 interface StoreProviderProps {
   children: ReactNode;
   /** Replaced in tests. */
-  open?: () => Promise<OpenedStore>;
+  store?: IndexedDbStore;
 }
 
-export function StoreProvider({
-  children,
-  open = openStore,
-}: StoreProviderProps) {
-  const [state, setState] = useState<StoreState>({ status: "opening" });
-
-  useEffect(() => {
-    let cancelled = false;
-    open().then(
-      (opened) => !cancelled && setState({ status: "ready", opened }),
-      (err: unknown) =>
-        !cancelled &&
-        setState({
-          status: "error",
-          error:
-            err instanceof Error
-              ? err
-              : new Error("Couldn't open your saved data."),
-        }),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
-
+/** The local-first store, in this browser's IndexedDB. */
+export function StoreProvider({ children, store }: StoreProviderProps) {
+  // IndexedDbStore opens the database on first use, so this is safe to prerender.
+  const [current] = useState(() => store ?? new IndexedDbStore());
   return (
-    <StoreContext.Provider value={state}>{children}</StoreContext.Provider>
+    <StoreContext.Provider value={current}>{children}</StoreContext.Provider>
   );
 }
 
-export function useStoreState(): StoreState {
-  const state = useContext(StoreContext);
-  if (!state)
-    throw new Error("useStoreState must be used within a StoreProvider");
-  return state;
+export function useStore(): IndexedDbStore {
+  const store = useContext(StoreContext);
+  if (!store) throw new Error("useStore must be used within a StoreProvider");
+  return store;
 }
 
 export type DocumentStatus = "loading" | "ready" | "error";
@@ -63,23 +36,16 @@ export type DocumentStatus = "loading" | "ready" | "error";
 interface StoreDocument<K extends StoreKey> {
   value: StoreDocuments[K] | null;
   status: DocumentStatus;
-  error: Error | null;
   save: (value: StoreDocuments[K]) => Promise<void>;
 }
 
-/**
- * A document from the local store, kept current when it changes in another
- * tab, the popup or the Banner overlay.
- */
+/** A document from the local store, kept current when it changes in another tab. */
 export function useStoreDocument<K extends StoreKey>(key: K): StoreDocument<K> {
-  const state = useStoreState();
-  const store = state.status === "ready" ? state.opened.store : null;
+  const store = useStore();
   const [value, setValue] = useState<StoreDocuments[K] | null>(null);
   const [status, setStatus] = useState<DocumentStatus>("loading");
-  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (!store) return;
     let cancelled = false;
     const load = () =>
       store.get(key).then(
@@ -88,11 +54,7 @@ export function useStoreDocument<K extends StoreKey>(key: K): StoreDocument<K> {
           setValue(doc);
           setStatus("ready");
         },
-        (err: unknown) => {
-          if (cancelled) return;
-          setError(err instanceof Error ? err : new Error(String(err)));
-          setStatus("error");
-        },
+        () => !cancelled && setStatus("error"),
       );
     void load();
     const unsubscribe = store.subscribe((changed) => {
@@ -105,13 +67,9 @@ export function useStoreDocument<K extends StoreKey>(key: K): StoreDocument<K> {
   }, [store, key]);
 
   async function save(next: StoreDocuments[K]) {
-    if (!store) throw new Error("Your saved data isn't open yet.");
     setValue(next);
     await store.set(key, next);
   }
 
-  if (state.status === "error") {
-    return { value: null, status: "error", error: state.error, save };
-  }
-  return { value, status, error, save };
+  return { value, status, save };
 }

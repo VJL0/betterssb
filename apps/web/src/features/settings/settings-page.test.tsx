@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "@workspace/ui/test/axe";
+import { installFakeBridge } from "@/test/fake-bridge";
 import { renderPage } from "@/test/render";
 import { exportStore } from "./export-data";
 import { SettingsPage } from "./settings-page";
@@ -10,11 +11,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.betterssbExtension;
 });
-
-/** The marker the extension sets on the page when it's installed. */
-function installExtension() {
-  document.documentElement.dataset.betterssbExtension = "9.9.9";
-}
 
 const THREAD = {
   id: "t1",
@@ -72,7 +68,6 @@ describe("SettingsPage", () => {
       startTerm: null,
       program: null,
       keyboardShortcuts: true,
-      bannerOverlay: true,
       updatedAt: "2026-10-17T00:00:00.000Z",
     });
     await user.click(
@@ -114,20 +109,22 @@ describe("exportStore", () => {
     );
   });
 
-  it("turns the Banner page overlay off", async () => {
-    installExtension();
+  it("turns ratings on Banner off in the extension", async () => {
+    const bridge = installFakeBridge();
     const user = userEvent.setup();
-    const { store } = renderPage(<SettingsPage />);
+    renderPage(<SettingsPage />);
     const toggle = await screen.findByRole("switch", {
       name: "Show ratings on Banner",
     });
     expect(
       screen.queryByText("Needed for DARS, auto-register and Banner ratings."),
     ).toBeNull();
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    await user.click(toggle);
-    await waitFor(async () =>
-      expect((await store.get("settings"))?.bannerOverlay).toBe(false),
+    await waitFor(() =>
+      expect(toggle.getAttribute("aria-checked")).toBe("true"),
     );
+    await user.click(toggle);
+    await waitFor(() => expect(bridge.bannerRatings.shown).toBe(false));
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    bridge.uninstall();
   });
 });

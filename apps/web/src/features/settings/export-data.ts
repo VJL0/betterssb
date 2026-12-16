@@ -1,5 +1,6 @@
 import { downloadFile } from "@/lib/download";
-import type { LocalStore, StoreKey } from "@workspace/shared/types/store";
+import type { StoreKey } from "@workspace/shared/types/store";
+import type { IndexedDbStore } from "@/lib/store/indexeddb-store";
 
 export interface StoreExport {
   app: "BetterSSB";
@@ -8,7 +9,7 @@ export interface StoreExport {
 }
 
 /** Every document in the store, ready to save as a file. */
-export async function exportStore(store: LocalStore): Promise<StoreExport> {
+export async function exportStore(store: IndexedDbStore): Promise<StoreExport> {
   const documents: Partial<Record<StoreKey, unknown>> = {};
   for (const key of await store.keys()) {
     documents[key] = await store.get(key);
@@ -17,7 +18,9 @@ export async function exportStore(store: LocalStore): Promise<StoreExport> {
 }
 
 /** Saves the store as `betterssb-data-YYYY-MM-DD.json`. */
-export async function downloadStoreExport(store: LocalStore): Promise<void> {
+export async function downloadStoreExport(
+  store: IndexedDbStore,
+): Promise<void> {
   const data = await exportStore(store);
   downloadFile(
     JSON.stringify(data, null, 2),

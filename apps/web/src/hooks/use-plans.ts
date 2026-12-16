@@ -1,19 +1,10 @@
 import { useEffect, useState } from "react";
-import { planKey } from "@workspace/shared/lib/store";
-import type {
-  LocalStore,
-  StoreKey,
-  TermPlan,
-} from "@workspace/shared/types/store";
-import { useStoreState, type DocumentStatus } from "@/lib/store/store-context";
+import { isPlanKey, planKey } from "@workspace/shared/lib/store";
+import type { TermPlan } from "@workspace/shared/types/store";
+import type { IndexedDbStore } from "@/lib/store/indexeddb-store";
+import { useStore, type DocumentStatus } from "@/lib/store/store-context";
 
-const PLAN_PREFIX = "plan:";
-
-function isPlanKey(key: StoreKey): key is `plan:${string}` {
-  return key.startsWith(PLAN_PREFIX);
-}
-
-async function loadPlans(store: LocalStore): Promise<TermPlan[]> {
+async function loadPlans(store: IndexedDbStore): Promise<TermPlan[]> {
   const keys = (await store.keys()).filter(isPlanKey);
   const plans = await Promise.all(keys.map((key) => store.get(key)));
   return plans
@@ -28,13 +19,11 @@ export function usePlans(): {
   save: (plan: TermPlan) => Promise<void>;
   remove: (term: string) => Promise<void>;
 } {
-  const state = useStoreState();
-  const store = state.status === "ready" ? state.opened.store : null;
+  const store = useStore();
   const [plans, setPlans] = useState<TermPlan[]>([]);
   const [status, setStatus] = useState<DocumentStatus>("loading");
 
   useEffect(() => {
-    if (!store) return;
     let cancelled = false;
     const load = () =>
       loadPlans(store).then(
@@ -56,7 +45,6 @@ export function usePlans(): {
   }, [store]);
 
   async function save(plan: TermPlan) {
-    if (!store) throw new Error("Your saved data isn't open yet.");
     setPlans((current) =>
       [...current.filter((p) => p.term !== plan.term), plan].sort((a, b) =>
         a.term.localeCompare(b.term),
@@ -66,15 +54,9 @@ export function usePlans(): {
   }
 
   async function remove(term: string) {
-    if (!store) throw new Error("Your saved data isn't open yet.");
     setPlans((current) => current.filter((p) => p.term !== term));
     await store.delete(planKey(term));
   }
 
-  return {
-    plans,
-    status: state.status === "error" ? "error" : status,
-    save,
-    remove,
-  };
+  return { plans, status, save, remove };
 }

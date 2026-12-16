@@ -2,7 +2,7 @@
  * Rules for the auto-register queue that both the extension (which enforces
  * them before arming) and the website (which explains them) apply.
  */
-import type { AutoRegQueue, AutoRegSnapshot } from "../types/auto-reg";
+import type { AutoRegState } from "../types/auto-reg";
 import { isResultRecord } from "./auto-reg-batch-result";
 import { isRecord } from "./guards";
 
@@ -12,7 +12,10 @@ const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
 const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 
 /** Why the queue can't be armed yet, or null when it can. */
-export function armProblem(queue: AutoRegQueue, now: number): string | null {
+export function armProblem(
+  queue: AutoRegState["queue"],
+  now: number,
+): string | null {
   if (!queue.term) return "Choose a term.";
   if (queue.crns.length === 0) return "Add at least one CRN.";
   if (!queue.scheduledRunAt) return "Set your registration time.";
@@ -35,14 +38,19 @@ export function countdown(target: number, now: number): string | null {
   return days > 0 ? `${days}d ${time}` : time;
 }
 
-export function isAutoRegSnapshot(value: unknown): value is AutoRegSnapshot {
+export function isAutoRegState(value: unknown): value is AutoRegState {
+  if (!isRecord(value) || !isRecord(value.queue) || !isRecord(value.run)) {
+    return false;
+  }
+  const { queue, run } = value;
   return (
-    isRecord(value) &&
-    typeof value.term === "string" &&
-    Array.isArray(value.crns) &&
-    value.crns.every((crn) => typeof crn === "string") &&
-    typeof value.scheduledRunAt === "string" &&
-    typeof value.armed === "boolean" &&
-    (value.lastResult === null || isResultRecord(value.lastResult))
+    typeof queue.term === "string" &&
+    Array.isArray(queue.crns) &&
+    queue.crns.every((crn) => typeof crn === "string") &&
+    typeof queue.scheduledRunAt === "string" &&
+    (run.status === "idle" ||
+      run.status === "armed" ||
+      run.status === "running") &&
+    (run.lastResult === null || isResultRecord(run.lastResult))
   );
 }

@@ -1,5 +1,5 @@
 import { hasDataConsent } from "@/lib/data-consent";
-import { onMessage } from "@/lib/messaging";
+import type { ExtensionMessage } from "@/lib/messaging";
 import { BANNER_PAGES } from "@/lib/temple-urls";
 import { restartBannerPageTimer } from "./keep-alive";
 
@@ -16,14 +16,13 @@ export default defineContentScript({
     if (!(await hasDataConsent())) return;
     const { startOverlay } = await import("./overlay");
 
-    onMessage((msg, sendResponse) => {
-      switch (msg.type) {
-        case "BANNER_RESTART_TIMER":
-          restartBannerPageTimer();
-          sendResponse({ success: true });
-          return;
-      }
-    });
+    browser.runtime.onMessage.addListener(
+      (msg: ExtensionMessage, _sender, sendResponse) => {
+        if (msg.type !== "BANNER_RESTART_TIMER") return;
+        restartBannerPageTimer();
+        sendResponse({ success: true });
+      },
+    );
 
     startOverlay();
   },
