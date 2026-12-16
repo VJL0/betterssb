@@ -9,7 +9,10 @@ from app.modules.degree.client import (
     BulletinPageNotFound,
     BulletinUnavailable,
 )
-from app.modules.degree.course_descriptions import parse_course_blocks
+from app.modules.degree.course_descriptions import (
+    parse_course_blocks,
+    parse_subject_index,
+)
 from app.modules.degree.parser import BulletinParser
 from app.modules.degree.program_index import bulletin_edition, parse_program_index
 from app.modules.degree.schemas import (
@@ -19,7 +22,6 @@ from app.modules.degree.schemas import (
     DegreeProgram,
     SubjectCourses,
 )
-from app.modules.degree.subject_index import parse_subject_index
 
 # Archived Bulletins never change and the current one changes a few times a year.
 CACHE_TTL_SECONDS = 7 * ONE_DAY_SECONDS
