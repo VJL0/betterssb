@@ -6,6 +6,5 @@
  * the same MSW copy as the server's.
  */
 export { http, HttpResponse } from "msw/http";
-export { server, recordRequests } from "./server";
+export { server, recordRequests, problemResponse } from "./server";
 export { API, PROGRAM_URL, FETCHED_AT } from "./handlers";
-export { problemResponse } from "./problem";
