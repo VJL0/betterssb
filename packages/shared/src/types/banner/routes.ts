@@ -575,7 +575,8 @@ export interface GuestRoutes {
  *
  * The other sign-in routes don't reach CAS: the `registration`, `plan` and
  * `preReg` modes of `term/termSelection` redirect to the landing page
- * (`LandingRedirectPath`), `GET /logout` is a 500 page, `GET /login/cas`
+ * (`LandingRedirectPath`), `GET /logout` redirects to `/logoff` and on to
+ * Temple's CAS logout (a 500 page when first probed), `GET /login/cas`
  * without a ticket goes to `/login/error`, and `POST /login/authenticate`
  * takes credentials and was never called.
  */

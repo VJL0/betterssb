@@ -20,7 +20,6 @@ import {
   getAutoRegister,
   getBannerPlans,
   getBannerRegistrationTerms,
-  getRegistrationTime,
   onAutoRegisterChange,
   saveAutoRegisterQueue,
 } from "@/lib/extension";
@@ -124,23 +123,6 @@ export function useBannerRegistration(connected: boolean, term: string) {
     enabled: connected && !!term,
   });
   return { terms, plans };
-}
-
-function registrationTimeOptions(term: string) {
-  return queryOptions({
-    queryKey: ["registrationTime", term],
-    queryFn: () => getRegistrationTime(term),
-    staleTime: BANNER_STALE_MS,
-    retry: false,
-  });
-}
-
-/** The student's registration time for `term`, as TUportal lists it. */
-export function useRegistrationTime(term: string, enabled: boolean) {
-  return useQuery({
-    ...registrationTimeOptions(term),
-    enabled: enabled && !!term,
-  });
 }
 
 function isNotFound(error: unknown): boolean {

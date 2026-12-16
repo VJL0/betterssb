@@ -1,6 +1,6 @@
 /**
- * Temple University's Banner, Banner Self-Service, DARS and TUportal, the
- * only sites the extension reaches. Plain constants, so wxt.config.ts can
+ * Temple University's Banner, Banner Self-Service and DARS, the only sites
+ * the extension reaches. Plain constants, so wxt.config.ts can
  * read them at build time too.
  */
 
@@ -25,8 +25,3 @@ export const TRANSCRIPT_DATA_URL = `${SELF_SERVICE_ORIGIN}/StudentSelfService/ss
 
 export const DARS_ORIGIN = "https://prd-dars.temple.edu";
 export const DARS_PAGES = `${DARS_ORIGIN}/selfservice/*`;
-
-export const TUPORTAL_ORIGIN = "https://tuportal6.temple.edu";
-export const TUPORTAL_PAGES = `${TUPORTAL_ORIGIN}/*`;
-/** TUportal's priority registration countdown: the student's registration time per term. */
-export const PRIORITY_REGISTRATION_URL = `${TUPORTAL_ORIGIN}/html/TEMPLE/apps/tup/Countdown/PriorityRegistration/PriorityRegistration.jsp`;

@@ -19,6 +19,9 @@ describe("parseBridgeRequest", () => {
     expect(parseBridgeRequest(request("BANNER_TRANSCRIPT"))?.request).toEqual({
       type: "BANNER_TRANSCRIPT",
     });
+    expect(parseBridgeRequest(request("BANNER_OPEN_SIGN_IN"))?.request).toEqual(
+      { type: "BANNER_OPEN_SIGN_IN" },
+    );
     expect(
       parseBridgeRequest(request("STORE_GET", { key: "plan:202703" })),
     ).toEqual({ id: "r1", request: { type: "STORE_GET", key: "plan:202703" } });
@@ -42,11 +45,6 @@ describe("parseBridgeRequest", () => {
     expect(
       parseBridgeRequest(request("AUTOREG_SAVE_QUEUE", { queue }))?.request,
     ).toEqual({ type: "AUTOREG_SAVE_QUEUE", queue });
-    expect(
-      parseBridgeRequest(
-        request("AUTOREG_REGISTRATION_TIME", { term: "202703" }),
-      )?.request,
-    ).toEqual({ type: "AUTOREG_REGISTRATION_TIME", term: "202703" });
     expect(
       parseBridgeRequest(request("BANNER_REG_PLANS", { term: "202703" }))
         ?.request,
@@ -76,10 +74,6 @@ describe("parseBridgeRequest", () => {
       request("AUTOREG_SAVE_QUEUE", {
         queue: { term: "202703", crns: ["41207"], scheduledRunAt: "soon" },
       }),
-    ],
-    [
-      "a registration time lookup with a bad term",
-      request("AUTOREG_REGISTRATION_TIME", { term: "Spring 2027" }),
     ],
     ["a plans lookup without a term", request("BANNER_REG_PLANS")],
     [

@@ -3,10 +3,7 @@ import {
   parseBridgeRequest,
 } from "@workspace/shared/lib/bridge";
 import { armProblem } from "@workspace/shared/lib/auto-reg-queue";
-import type {
-  AutoRegSnapshot,
-  RegistrationTimeLookup,
-} from "@workspace/shared/types/auto-reg";
+import type { AutoRegSnapshot } from "@workspace/shared/types/auto-reg";
 import type { DarsAuditLookup } from "@workspace/shared/lib/dars";
 import type { TranscriptLookup } from "@workspace/shared/lib/transcript";
 import type { SSBRegPlanHeader, SSBTerm } from "@workspace/shared/types/ssb";
@@ -34,16 +31,17 @@ export function installFakeBridge({
   autoRegister = EMPTY_AUTO_REGISTER,
   registrationTerms = [] as SSBTerm[],
   bannerPlans = [] as SSBRegPlanHeader[],
-  /** What TUportal's countdown answers for any term. */
-  registrationTime = { status: "not-listed" } as RegistrationTimeLookup,
   /** What Banner Self-Service's transcript answers. */
   transcript = { status: "signed-out" } as TranscriptLookup,
   /** What DARS answers; without one, DARS fails. */
   darsAudit = null as DarsAuditLookup | null,
+  /** False for an extension that refuses to open Banner's sign-in. */
+  canOpenSignIn = true,
 } = {}) {
   const data = new Map(Object.entries(documents)) as Map<StoreKey, unknown>;
   const auto = { current: { ...autoRegister } };
   let bannerConnection = banner;
+  let signInOpened = 0;
   const origin = window.location.origin;
   document.documentElement.dataset.betterssbExtension = "9.9.9";
 
@@ -78,6 +76,12 @@ export function installFakeBridge({
     switch (request.type) {
       case "BANNER_STATUS":
         return reply(id, { success: true, data: bannerConnection });
+      case "BANNER_OPEN_SIGN_IN":
+        if (!canOpenSignIn) {
+          return reply(id, { success: false, error: "No tabs in tests." });
+        }
+        signInOpened += 1;
+        return reply(id, { success: true });
       case "STORE_KEYS":
         return reply(id, { success: true, data: [...data.keys()] });
       case "STORE_GET":
@@ -120,8 +124,6 @@ export function installFakeBridge({
         auto.current = { ...auto.current, armed: false };
         reply(id, { success: true });
         return emitAutoRegisterChange();
-      case "AUTOREG_REGISTRATION_TIME":
-        return reply(id, { success: true, data: registrationTime });
       case "BANNER_REG_TERMS":
         return reply(id, { success: true, data: registrationTerms });
       case "BANNER_REG_PLANS":
@@ -139,6 +141,10 @@ export function installFakeBridge({
     data,
     auto,
     emitChange,
+    /** How many times the page asked the extension to open Banner's sign-in. */
+    get signInOpened() {
+      return signInOpened;
+    },
     /** The student signs in to or out of Banner, as the extension sees it. */
     setBanner(connection: BannerConnection) {
       bannerConnection = connection;

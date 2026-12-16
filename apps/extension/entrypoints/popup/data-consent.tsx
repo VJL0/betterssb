@@ -7,7 +7,7 @@ import { openWeb } from "./lib/open-web";
 const DATA_USES = [
   [
     "Your Temple sign-ins",
-    "Banner, DARS and TUportal requests use the sign-ins already in this browser to check seats, run your audit and register you. BetterSSB never sees your password.",
+    "Banner and DARS requests use the sign-ins already in this browser to check seats, run your audit and register you. BetterSSB never sees your password.",
   ],
   [
     "Instructor names",

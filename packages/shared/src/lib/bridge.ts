@@ -15,6 +15,7 @@ export const BRIDGE_SOURCE = "betterssb-bridge";
 export type BridgeRequest =
   | { type: "DARS_RUN_AUDIT" }
   | { type: "BANNER_STATUS" }
+  | { type: "BANNER_OPEN_SIGN_IN" }
   | { type: "STORE_KEYS" }
   | { type: "STORE_GET"; key: StoreKey }
   | { type: "STORE_DELETE"; key: StoreKey }
@@ -23,7 +24,6 @@ export type BridgeRequest =
   | { type: "AUTOREG_SAVE_QUEUE"; queue: AutoRegQueue }
   | { type: "AUTOREG_ARM" }
   | { type: "AUTOREG_DISARM" }
-  | { type: "AUTOREG_REGISTRATION_TIME"; term: string }
   | { type: "BANNER_REG_TERMS" }
   | { type: "BANNER_REG_PLANS"; term: string }
   | { type: "BANNER_TRANSCRIPT" };
@@ -96,6 +96,7 @@ export function parseBridgeRequest(
   switch (type) {
     case "DARS_RUN_AUDIT":
     case "BANNER_STATUS":
+    case "BANNER_OPEN_SIGN_IN":
     case "STORE_KEYS":
     case "AUTOREG_GET":
     case "AUTOREG_ARM":
@@ -111,10 +112,6 @@ export function parseBridgeRequest(
       const queue = parseAutoRegQueue(payload.queue);
       return queue ? { id, request: { type, queue } } : null;
     }
-    case "AUTOREG_REGISTRATION_TIME":
-      return isTermCode(payload.term)
-        ? { id, request: { type, term: payload.term } }
-        : null;
     case "STORE_GET":
     case "STORE_DELETE":
       return isStoreKey(payload.key)

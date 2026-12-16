@@ -18,7 +18,6 @@ import {
 import type {
   AutoRegQueue,
   AutoRegSnapshot,
-  RegistrationTimeLookup,
 } from "@workspace/shared/types/auto-reg";
 import type { SSBGetPlansResponse, SSBTerm } from "@workspace/shared/types/ssb";
 import type { BannerConnection, StoreKey } from "@workspace/shared/types/store";
@@ -126,6 +125,14 @@ export async function getBannerConnection(): Promise<BannerConnection> {
   return bridgeRequest<BannerConnection>({ type: "BANNER_STATUS" });
 }
 
+/**
+ * Opens Banner's sign-in in a new tab, which the extension closes once the
+ * student is signed in, coming back to this tab.
+ */
+export async function openBannerSignIn(): Promise<void> {
+  await bridgeRequest({ type: "BANNER_OPEN_SIGN_IN" });
+}
+
 /** Calls `listener` when the extension sees the student sign in to or out of Banner. */
 export function onBannerChange(listener: () => void): () => void {
   return onBridgeEvent("BANNER_CHANGED", listener);
@@ -158,19 +165,6 @@ export async function armAutoRegister(): Promise<void> {
 
 export async function disarmAutoRegister(): Promise<void> {
   await bridgeRequest({ type: "AUTOREG_DISARM" });
-}
-
-// The extension asks TUportal over the network, which can take a few seconds.
-const REGISTRATION_TIME_TIMEOUT_MS = 15_000;
-
-/** The student's registration time for `term`, from TUportal's priority registration countdown. */
-export function getRegistrationTime(
-  term: string,
-): Promise<RegistrationTimeLookup> {
-  return bridgeRequest<RegistrationTimeLookup>(
-    { type: "AUTOREG_REGISTRATION_TIME", term },
-    REGISTRATION_TIME_TIMEOUT_MS,
-  );
 }
 
 /** Terms open for registration, from Banner with the student's sign-in. */

@@ -125,7 +125,7 @@ export interface PlanPreferences {
   updatedAt: string;
 }
 
-/** One request the extension sent: to Banner, TUportal or DARS with the student's sign-in, or to the BetterSSB API. */
+/** One request the extension sent: to Banner or DARS with the student's sign-in, or to the BetterSSB API. */
 export interface RequestLogEntry {
   method: string;
   /** The full URL, minus the cache-busting and session-id parameters. */

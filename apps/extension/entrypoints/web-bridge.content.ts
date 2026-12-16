@@ -1,9 +1,9 @@
 /**
  * The website's way into the extension, over `window.postMessage` on the
  * website's origin only. Just the requests `parseBridgeRequest` allows cross:
- * the DARS audit, Banner status, the shared store, Banner's registration
- * terms and plans, the student's transcript, the TUportal registration time
- * and auto-register setup. No Banner registration call crosses, and the
+ * the DARS audit, Banner status and sign-in, the shared store, Banner's
+ * registration terms and plans, the student's transcript and auto-register
+ * setup. No Banner registration call crosses, and the
  * extension checks a queue before turning it on.
  */
 import { AUTO_REG_RUN_STATE_KEY } from "@/lib/auto-reg-run-state";
@@ -29,7 +29,8 @@ async function handle(request: BridgeRequest): Promise<Reply> {
     case "DARS_RUN_AUDIT":
       return sendMessage({ type: "DARS_RUN_AUDIT", payload: {} });
     case "BANNER_STATUS":
-      return sendMessage({ type: "BANNER_STATUS", payload: {} });
+    case "BANNER_OPEN_SIGN_IN":
+      return sendMessage({ type: request.type, payload: {} });
     case "STORE_KEYS":
       return { success: true, data: await extensionStore.keys() };
     case "STORE_GET":
@@ -48,11 +49,6 @@ async function handle(request: BridgeRequest): Promise<Reply> {
       return sendMessage({
         type: "AUTOREG_SAVE_QUEUE",
         payload: { queue: request.queue },
-      });
-    case "AUTOREG_REGISTRATION_TIME":
-      return sendMessage({
-        type: "AUTOREG_REGISTRATION_TIME",
-        payload: { term: request.term },
       });
     // Read-only Banner lookups; nothing that registers crosses the bridge.
     case "BANNER_REG_TERMS":

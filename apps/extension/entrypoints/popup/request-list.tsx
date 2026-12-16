@@ -3,13 +3,12 @@ import { Skeleton } from "@workspace/ui/components/skeleton";
 import { cn } from "@workspace/ui/lib/utils";
 import { useStoreDocument } from "@/hooks/use-store-document";
 import { API_ORIGIN } from "@/lib/config";
-import { BANNER_ORIGIN, DARS_ORIGIN, TUPORTAL_ORIGIN } from "@/lib/temple-urls";
+import { BANNER_ORIGIN, DARS_ORIGIN } from "@/lib/temple-urls";
 
 const SITE_NAMES: Record<string, string> = {
   [new URL(API_ORIGIN).origin]: "BetterSSB",
   [BANNER_ORIGIN]: "Banner",
   [DARS_ORIGIN]: "DARS",
-  [TUPORTAL_ORIGIN]: "TUportal",
 };
 
 const HTTP_ERROR_FROM = 400;
