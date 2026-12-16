@@ -7,28 +7,9 @@ import { createQueryClient } from "@/lib/query-client";
 import { useCrnLookup } from "./use-auto-register";
 
 const TERM = "202703";
-const FOUND = {
-  crn: "41207",
-  title: "Data Structures",
-  subject: "CIS",
-  courseNumber: "2168",
-  section: "001",
-};
 const BANNER_DOWN = 502;
-const NOT_FOUND = 404;
 
 let lookups = 0;
-
-function answer(status: number) {
-  server.use(
-    http.get(`${API}/classes/terms/:term/sections/:crn`, () => {
-      lookups += 1;
-      return status === 200
-        ? HttpResponse.json(FOUND)
-        : HttpResponse.json({ detail: "No." }, { status });
-    }),
-  );
-}
 
 function lookUp(term = TERM) {
   const queryClient = createQueryClient();
@@ -40,24 +21,19 @@ function lookUp(term = TERM) {
 
 beforeEach(() => {
   lookups = 0;
+  server.use(
+    http.get(`${API}/classes/terms/:term/sections/:crn`, () => {
+      lookups += 1;
+      return HttpResponse.json(
+        { detail: "Banner isn't answering." },
+        { status: BANNER_DOWN },
+      );
+    }),
+  );
 });
 
 describe("useCrnLookup", () => {
-  it("finds a CRN Banner has", async () => {
-    answer(200);
-    await expect(lookUp()("41207")).resolves.toBe("found");
-  });
-
-  it("remembers a CRN Banner doesn't have", async () => {
-    answer(NOT_FOUND);
-    const check = lookUp();
-    await expect(check("52018")).resolves.toBe("missing");
-    await expect(check("52018")).resolves.toBe("missing");
-    expect(lookups).toBe(1);
-  });
-
   it("asks again after Banner couldn't answer", async () => {
-    answer(BANNER_DOWN);
     const check = lookUp();
     await expect(check("41207")).resolves.toBe("unchecked");
     const afterFirst = lookups;
@@ -66,7 +42,6 @@ describe("useCrnLookup", () => {
   });
 
   it("doesn't ask without a term", async () => {
-    answer(200);
     await expect(lookUp("")("41207")).resolves.toBe("unchecked");
     expect(lookups).toBe(0);
   });

@@ -4,7 +4,6 @@ from typing import Literal
 
 from pydantic import Field
 
-from app.modules.transcript.schemas import TranscriptCourse
 from app.shared.schemas import BaseSchema
 
 
@@ -47,6 +46,15 @@ class TranscriptTotals(BaseSchema):
     values: dict[str, str]
     """The printed labels (CEU Hours included) and their values, decimals kept as printed."""
     source_lines: list[int]
+
+
+class TranscriptCourse(BaseSchema):
+    subject: str
+    course_number: str
+    title: str
+    grade: str
+    credits: float
+    term: str
 
 
 class PdfTranscriptCourse(TranscriptCourse):

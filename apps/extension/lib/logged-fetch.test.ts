@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchProfessors } from "@workspace/api-client";
 import { setUpApiClient } from "./api-client";
-import { loggedFetch } from "./logged-fetch";
-import { extensionStore } from "./local-store";
+import { getRequestLog, loggedFetch } from "./logged-fetch";
 import { BANNER_ORIGIN } from "./temple-urls";
 
 const CRN_DETAILS = `${BANNER_ORIGIN}/StudentRegistrationSsb/ssb/searchResults/getSectionDetailsFromCRN?courseReferenceNumber=41207&term=202703`;
@@ -12,7 +11,7 @@ afterEach(() => {
 });
 
 async function loggedRequests() {
-  const log = await extensionStore.get("requestLog");
+  const log = await getRequestLog();
   return log?.entries.map(({ method, url, status }) => ({
     method,
     url,

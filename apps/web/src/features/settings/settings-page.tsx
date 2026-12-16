@@ -2,6 +2,12 @@
 
 import { DownloadIcon, Trash2Icon } from "lucide-react";
 import { Fragment, useId, useState, type ReactNode } from "react";
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { StoreKey } from "@workspace/shared/types/store";
 import {
@@ -33,8 +39,17 @@ import { TermSelect } from "@/components/term-select";
 import { useExtensionInstalled } from "@/hooks/use-extension-installed";
 import { useSettings } from "@/hooks/use-settings";
 import { EXTENSION_INSTALL_URL } from "@/lib/config";
-import { useStoreDocument, useStoreState } from "@/lib/store/store-context";
+import { getShowBannerRatings, setShowBannerRatings } from "@/lib/extension";
+import { useStore, useStoreDocument } from "@/lib/store/store-context";
 import { downloadStoreExport } from "./export-data";
+
+/** Only this page changes it, so it's never stale on its own. */
+const bannerRatingsOptions = queryOptions({
+  queryKey: ["bannerRatings"],
+  queryFn: getShowBannerRatings,
+  staleTime: Infinity,
+});
+const BANNER_RATINGS_KEY = bannerRatingsOptions.queryKey;
 
 function SettingsSection({
   title,
@@ -153,7 +168,21 @@ function ExtensionSection() {
 }
 
 function BannerRatingsSwitch() {
-  const { settings, update } = useSettings();
+  const queryClient = useQueryClient();
+  const shown = useQuery(bannerRatingsOptions);
+  const update = useMutation({
+    mutationFn: setShowBannerRatings,
+    // The switch moves at once; a failure puts it back.
+    onMutate: async (show: boolean) => {
+      await queryClient.cancelQueries({ queryKey: BANNER_RATINGS_KEY });
+      const before = queryClient.getQueryData(BANNER_RATINGS_KEY);
+      queryClient.setQueryData(BANNER_RATINGS_KEY, show);
+      return { before };
+    },
+    onError: (_error, _show, onMutateResult) => {
+      queryClient.setQueryData(BANNER_RATINGS_KEY, onMutateResult?.before);
+    },
+  });
   const switchId = useId();
   return (
     <Field orientation="horizontal">
@@ -165,40 +194,39 @@ function BannerRatingsSwitch() {
       </FieldContent>
       <Switch
         id={switchId}
-        checked={settings.bannerOverlay}
-        onCheckedChange={(bannerOverlay) => void update({ bannerOverlay })}
+        checked={shown.data ?? false}
+        disabled={!shown.isSuccess}
+        onCheckedChange={(show) =>
+          update.mutate(show, {
+            onError: () => toast.error("Couldn't reach the extension."),
+          })
+        }
       />
     </Field>
   );
 }
 
 function DataSection() {
-  const state = useStoreState();
+  const store = useStore();
   const threads = useStoreDocument("advisorThreads");
-  const opened = state.status === "ready" ? state.opened : null;
-  const where =
-    opened?.location === "extension"
-      ? "Only saved in the extension, not your Temple account."
-      : "Only saved in this browser, not your Temple account.";
 
   async function deleteAll() {
-    if (!opened) return;
-    const keys: StoreKey[] = await opened.store.keys();
-    await Promise.all(keys.map((key) => opened.store.delete(key)));
+    const keys: StoreKey[] = await store.keys();
+    await Promise.all(keys.map((key) => store.delete(key)));
     toast.success("Everything deleted");
   }
 
   return (
-    <SettingsSection title="Your data" description={where}>
+    <SettingsSection
+      title="Your data"
+      description="Only saved in this browser, not your Temple account."
+    >
       <DataRow
         title="Download a copy"
         action={
           <Button
             variant="outline"
-            disabled={!opened}
-            onClick={() => {
-              if (opened) void downloadStoreExport(opened.store);
-            }}
+            onClick={() => void downloadStoreExport(store)}
           >
             <DownloadIcon data-icon="inline-start" />
             Download
@@ -215,12 +243,12 @@ function DataSection() {
         action={
           <ConfirmButton
             accessibleName="Delete advisor chats"
-            disabled={!opened || !threads.value?.length}
+            disabled={!threads.value?.length}
             title="Delete all advisor chats?"
             description="This can't be undone."
             confirmLabel="Delete chats"
             onConfirm={async () => {
-              await opened?.store.delete("advisorThreads");
+              await store.delete("advisorThreads");
               toast.success("Chats deleted");
             }}
           />
@@ -232,7 +260,6 @@ function DataSection() {
           <ConfirmButton
             accessibleName="Delete everything"
             destructive
-            disabled={!opened}
             title="Delete everything?"
             description="Download a copy first if you might want it back. This can't be undone."
             confirmLabel="Delete"

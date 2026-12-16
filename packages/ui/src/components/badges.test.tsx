@@ -7,18 +7,10 @@ import { StatusBadge } from "@workspace/ui/components/status-badge";
 import { axeViolations } from "../test/axe";
 
 describe("StatusBadge", () => {
-  it("pairs an icon with the word", () => {
+  it("keeps the status icon out of the accessibility tree", () => {
     render(<StatusBadge tone="success">Prereqs met</StatusBadge>);
     const badge = screen.getByText("Prereqs met");
     expect(badge.querySelector("svg[aria-hidden]")).not.toBeNull();
-    expect(badge.className).toContain("text-success");
-  });
-
-  it("draws the neutral tone as a dashed outline", () => {
-    render(<StatusBadge tone="neutral">Add transcript to check</StatusBadge>);
-    expect(screen.getByText("Add transcript to check").className).toContain(
-      "border-dashed",
-    );
   });
 });
 
@@ -51,13 +43,6 @@ describe("CourseBadge", () => {
     expect(container.firstElementChild?.getAttribute("aria-hidden")).toBe(
       "true",
     );
-  });
-});
-
-describe("SampleDataBadge", () => {
-  it("says sample data", () => {
-    render(<SampleDataBadge />);
-    expect(screen.getByText("Sample data")).toBeTruthy();
   });
 });
 

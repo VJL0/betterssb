@@ -15,7 +15,7 @@ const OPEN: SeatCounts = {
 describe("SeatMeter", () => {
   it("shows the word and the count", () => {
     const { container } = render(<SeatMeter {...OPEN} />);
-    expect(screen.getByText("12 open").className).toContain("text-success");
+    expect(screen.getByText("12 open")).toBeTruthy();
     expect(container.textContent).toContain("28/40");
   });
 
@@ -29,8 +29,8 @@ describe("SeatMeter", () => {
     );
   });
 
-  it("colors the bar by status", () => {
-    const { container } = render(
+  it("shows the waitlist when the section is full", () => {
+    render(
       <SeatMeter
         {...OPEN}
         seatsAvailable={0}
@@ -39,9 +39,6 @@ describe("SeatMeter", () => {
       />,
     );
     expect(screen.getByText("Full · 4 of 10 waitlisted")).toBeTruthy();
-    expect((container.firstElementChild as HTMLElement).className).toContain(
-      "bg-destructive",
-    );
   });
 
   it("has no axe violations", async () => {

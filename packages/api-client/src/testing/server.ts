@@ -1,3 +1,4 @@
+import { HttpResponse } from "msw/http";
 import { setupServer } from "msw/node";
 import { handlers } from "./handlers";
 
@@ -7,6 +8,14 @@ import { handlers } from "./handlers";
  * `onUnhandledFrame: "error"` and reset it after each test.
  */
 export const server = setupServer(...handlers);
+
+/** An RFC 9457 error response, as the API sends them. */
+export function problemResponse(status: number, detail?: string): Response {
+  return HttpResponse.json(
+    { type: "about:blank", title: "Error", status, detail },
+    { status, headers: { "Content-Type": "application/problem+json" } },
+  );
+}
 
 /**
  * The requests sent to `METHOD /path` from now on. Only for requests the UI

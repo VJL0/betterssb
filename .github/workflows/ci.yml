@@ -33,6 +33,7 @@ jobs:
 
       - name: Install
         run: |
+          cp apps/extension/.env.example apps/extension/.env
           pnpm install --frozen-lockfile
           uv sync --locked --directory apps/api
 

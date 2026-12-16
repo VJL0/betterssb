@@ -6,10 +6,13 @@ import {
   instructorSearchName,
   isRmpRating,
 } from "@workspace/shared/lib/instructors";
-import { settingsOrDefaults } from "@workspace/shared/lib/store";
 import { RmpBadge } from "@workspace/ui/components/rmp-badge";
-import { useStoreDocument } from "@/hooks/use-store-document";
-import { askBackground } from "@/lib/ask-background";
+import { useStorageValue } from "@/hooks/use-storage-value";
+import { askBackground } from "@/lib/messaging";
+import {
+  getShowBannerRatings,
+  SHOW_BANNER_RATINGS_KEY,
+} from "@/lib/banner-ratings";
 import type { RatingSlot, RatingSlotWatcher } from "./rating-slots";
 
 // The background answers null when Rate My Professors has no match.
@@ -66,9 +69,8 @@ export function OverlayApp({
   watcher: RatingSlotWatcher;
   popupContainer: HTMLElement;
 }) {
-  const settings = useStoreDocument("settings");
   const enabled =
-    settings.loaded && settingsOrDefaults(settings.value).bannerOverlay;
+    useStorageValue(SHOW_BANNER_RATINGS_KEY, getShowBannerRatings) === true;
 
   useEffect(() => {
     if (!enabled) return;

@@ -1,32 +1,39 @@
 /**
  * The postMessage protocol between the BetterSSB website and the extension's
- * web-bridge content script. Only the requests listed here cross the bridge,
- * store requests must name a known store key, and a document being saved
- * must have that key's outline.
+ * web-bridge content script. Only the requests listed here cross the bridge.
+ * The website's own documents stay in its IndexedDB and never cross.
  */
-import type { AutoRegQueue } from "../types/auto-reg";
-import type { StoreDocument, StoreKey } from "../types/store";
+import type { AutoRegState } from "../types/auto-reg";
+import { isBannerConnection, type BannerConnection } from "./banner-connection";
 import { isCrn } from "./crn";
 import { isRecord } from "./guards";
-import { isStoreDocument, isStoreKey } from "./store";
 
 export const BRIDGE_SOURCE = "betterssb-bridge";
+export const EXTENSION_VERSION_ATTRIBUTE = "data-betterssb-extension";
 
-export type BridgeRequest =
-  | { type: "DARS_RUN_AUDIT" }
-  | { type: "BANNER_STATUS" }
-  | { type: "BANNER_OPEN_SIGN_IN" }
-  | { type: "STORE_KEYS" }
-  | { type: "STORE_GET"; key: StoreKey }
-  | { type: "STORE_DELETE"; key: StoreKey }
-  | { type: "STORE_SET"; key: StoreKey; value: StoreDocument }
-  | { type: "AUTOREG_GET" }
-  | { type: "AUTOREG_SAVE_QUEUE"; queue: AutoRegQueue }
-  | { type: "AUTOREG_ARM" }
-  | { type: "AUTOREG_DISARM" }
-  | { type: "BANNER_REG_TERMS" }
-  | { type: "BANNER_REG_PLANS"; term: string }
-  | { type: "BANNER_TRANSCRIPT" };
+type NoPayload = Record<string, never>;
+
+export interface BridgeRequestPayloads {
+  DARS_RUN_AUDIT: NoPayload;
+  BANNER_STATUS: NoPayload;
+  BANNER_OPEN_SIGN_IN: NoPayload;
+  BANNER_RATINGS_GET: NoPayload;
+  BANNER_RATINGS_SET: { show: boolean };
+  AUTOREG_GET: NoPayload;
+  AUTOREG_SAVE_QUEUE: { queue: AutoRegState["queue"] };
+  AUTOREG_ARM: NoPayload;
+  AUTOREG_DISARM: NoPayload;
+  BANNER_REG_TERMS: NoPayload;
+  BANNER_REG_PLANS: { term: string };
+  BANNER_TRANSCRIPT: NoPayload;
+}
+
+export type BridgeRequest = {
+  [Type in keyof BridgeRequestPayloads]: {
+    type: Type;
+    payload: BridgeRequestPayloads[Type];
+  };
+}[keyof BridgeRequestPayloads];
 
 export interface BridgeResponse {
   source: typeof BRIDGE_SOURCE;
@@ -37,15 +44,14 @@ export interface BridgeResponse {
   error?: string;
 }
 
-export type BridgeEvent =
-  | {
-      source: typeof BRIDGE_SOURCE;
-      dir: "event";
-      type: "STORE_CHANGED";
-      key: StoreKey;
-    }
-  | { source: typeof BRIDGE_SOURCE; dir: "event"; type: "AUTOREG_CHANGED" }
-  | { source: typeof BRIDGE_SOURCE; dir: "event"; type: "BANNER_CHANGED" };
+export type BridgeEventData =
+  | { type: "AUTOREG_CHANGED" }
+  | { type: "BANNER_CHANGED"; connection?: BannerConnection };
+
+export type BridgeEvent = BridgeEventData & {
+  source: typeof BRIDGE_SOURCE;
+  dir: "event";
+};
 
 /** A queue can hold at most this many CRNs (Banner's add limit is far lower). */
 export const MAX_QUEUED_CRNS = 30;
@@ -67,7 +73,9 @@ function isTermCode(value: unknown): value is string {
 }
 
 /** A queue the extension may save: a term, unique CRNs, and a time. */
-export function parseAutoRegQueue(value: unknown): AutoRegQueue | null {
+export function parseAutoRegQueue(
+  value: unknown,
+): AutoRegState["queue"] | null {
   if (!isRecord(value)) return null;
   const v = value;
   if (!isTermCode(v.term) || !isCrnList(v.crns)) return null;
@@ -86,10 +94,10 @@ function isEnvelope(data: unknown, dir: string): data is Envelope {
   return isRecord(data) && data.source === BRIDGE_SOURCE && data.dir === dir;
 }
 
-/** The request in a page message, or null if it isn't an allowed bridge request. */
+/** Unrelated messages return null. Rejected requests keep their ID for the error reply. */
 export function parseBridgeRequest(
   data: unknown,
-): { id: string; request: BridgeRequest } | null {
+): { id: string; message: BridgeRequest | null } | null {
   if (!isEnvelope(data, "request") || typeof data.id !== "string") return null;
   const { id, type } = data;
   const payload: Envelope = isRecord(data.payload) ? data.payload : {};
@@ -97,33 +105,34 @@ export function parseBridgeRequest(
     case "DARS_RUN_AUDIT":
     case "BANNER_STATUS":
     case "BANNER_OPEN_SIGN_IN":
-    case "STORE_KEYS":
+    case "BANNER_RATINGS_GET":
     case "AUTOREG_GET":
     case "AUTOREG_ARM":
     case "AUTOREG_DISARM":
     case "BANNER_REG_TERMS":
     case "BANNER_TRANSCRIPT":
-      return { id, request: { type } };
+      return { id, message: { type, payload: {} } };
     case "BANNER_REG_PLANS":
-      return isTermCode(payload.term)
-        ? { id, request: { type, term: payload.term } }
-        : null;
+      return {
+        id,
+        message: isTermCode(payload.term)
+          ? { type, payload: { term: payload.term } }
+          : null,
+      };
     case "AUTOREG_SAVE_QUEUE": {
       const queue = parseAutoRegQueue(payload.queue);
-      return queue ? { id, request: { type, queue } } : null;
+      return { id, message: queue ? { type, payload: { queue } } : null };
     }
-    case "STORE_GET":
-    case "STORE_DELETE":
-      return isStoreKey(payload.key)
-        ? { id, request: { type, key: payload.key } }
-        : null;
-    case "STORE_SET":
-      return isStoreKey(payload.key) &&
-        isStoreDocument(payload.key, payload.value)
-        ? { id, request: { type, key: payload.key, value: payload.value } }
-        : null;
+    case "BANNER_RATINGS_SET":
+      return {
+        id,
+        message:
+          typeof payload.show === "boolean"
+            ? { type, payload: { show: payload.show } }
+            : null,
+      };
     default:
-      return null;
+      return { id, message: null };
   }
 }
 
@@ -131,13 +140,19 @@ export function isBridgeResponse(
   data: unknown,
   id: string,
 ): data is BridgeResponse {
-  return isEnvelope(data, "response") && data.id === id;
+  return (
+    isEnvelope(data, "response") &&
+    data.id === id &&
+    typeof data.success === "boolean" &&
+    (data.error === undefined || typeof data.error === "string")
+  );
 }
 
 export function isBridgeEvent(data: unknown): data is BridgeEvent {
-  if (!isEnvelope(data, "event")) return false;
-  if (data.type === "AUTOREG_CHANGED" || data.type === "BANNER_CHANGED") {
-    return true;
-  }
-  return data.type === "STORE_CHANGED" && isStoreKey(data.key);
+  return (
+    isEnvelope(data, "event") &&
+    (data.type === "AUTOREG_CHANGED" ||
+      (data.type === "BANNER_CHANGED" &&
+        (data.connection === undefined || isBannerConnection(data.connection))))
+  );
 }

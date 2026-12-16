@@ -2,8 +2,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RmpRating } from "@workspace/api-client";
-import { DEFAULT_SETTINGS } from "@workspace/shared/lib/store";
-import { extensionStore } from "@/lib/local-store";
+import { setShowBannerRatings } from "@/lib/banner-ratings";
 import { bannerResultsHtml, bannerRowsHtml } from "@/test/banner-results";
 import { answerBackground } from "@/test/popup";
 import { OverlayApp } from "./overlay-app";
@@ -15,8 +14,6 @@ import {
   RATING_SLOT,
 } from "./shadow-host";
 
-const NOW = "2026-10-17T12:00:00.000Z";
-
 const LOVELACE: RmpRating = {
   professorName: "Ada Lovelace",
   department: "Computer Science",
@@ -27,14 +24,6 @@ const LOVELACE: RmpRating = {
   topTags: ["Clear grading"],
   rmpUrl: "https://www.ratemyprofessors.com/professor/1",
 } as RmpRating;
-
-async function seedSettings(bannerOverlay = true) {
-  await extensionStore.set("settings", {
-    ...DEFAULT_SETTINGS,
-    bannerOverlay,
-    updatedAt: NOW,
-  });
-}
 
 /** What each rating host renders, in page order. */
 function ratings(): HTMLElement[] {
@@ -79,7 +68,6 @@ describe("Banner overlay", () => {
   });
 
   it("adds a rating before each instructor", async () => {
-    await seedSettings();
     renderOverlay();
     await waitFor(() => expect(ratings()).toHaveLength(2));
     const [lovelace, turing] = ratings();
@@ -96,18 +84,17 @@ describe("Banner overlay", () => {
   });
 
   it("adds nothing when the setting is off, and clears up when it's turned off", async () => {
-    await seedSettings(false);
+    await setShowBannerRatings(false);
     renderOverlay();
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(ratings()).toHaveLength(0);
-    await act(() => seedSettings(true));
+    await act(() => setShowBannerRatings(true));
     await waitFor(() => expect(ratings()).toHaveLength(2));
-    await act(() => seedSettings(false));
+    await act(() => setShowBannerRatings(false));
     await waitFor(() => expect(ratings()).toHaveLength(0));
   });
 
   it("follows Banner when it renders another page of results", async () => {
-    await seedSettings();
     renderOverlay();
     await waitFor(() => expect(ratings()).toHaveLength(2));
     document.querySelector("tbody")!.innerHTML = bannerRowsHtml([

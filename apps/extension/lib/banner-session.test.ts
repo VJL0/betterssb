@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stoppedRedirect } from "@/test/responses";
-import {
-  BANNER_MENU_URL,
-  isSignedInToBanner,
-  menuIsSignedIn,
-} from "./banner-session";
+import { BANNER_MENU_URL, isSignedInToBanner } from "./banner-session";
 
 // Trimmed from the self-service menu in data/ssb/login check.har.
 const GUEST_MENU = "<NavigationEntries />";
@@ -17,14 +13,6 @@ function stubFetch(response: Response) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe("menuIsSignedIn", () => {
-  it("tells a student's menu from a guest's", () => {
-    expect(menuIsSignedIn(STUDENT_MENU)).toBe(true);
-    expect(menuIsSignedIn(GUEST_MENU)).toBe(false);
-    expect(menuIsSignedIn("")).toBe(false);
-  });
-});
 
 describe("isSignedInToBanner", () => {
   it("asks with the student's cookies and is signed in on their menu", async () => {

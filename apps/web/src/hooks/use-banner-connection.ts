@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BannerConnection } from "@workspace/shared/types/store";
+import type { BannerConnection } from "@workspace/shared/lib/banner-connection";
 import {
   getBannerConnection,
   onBannerChange,
@@ -49,7 +49,14 @@ export function useBannerConnection(): BannerState {
       if (document.visibilityState === "visible") void check();
     };
     void check();
-    const stopListening = onBannerChange(() => void check());
+    const stopListening = onBannerChange((connection) => {
+      if (connection === undefined) {
+        void check();
+        return;
+      }
+      latest += 1;
+      setState({ connection, extensionInstalled: true });
+    });
     document.addEventListener("visibilitychange", checkIfVisible);
     window.addEventListener("focus", checkIfVisible);
     const timer = setInterval(checkIfVisible, RECHECK_MS);

@@ -1,9 +1,5 @@
 import { isStoreKey } from "@workspace/shared/lib/store";
-import type {
-  LocalStore,
-  StoreDocuments,
-  StoreKey,
-} from "@workspace/shared/types/store";
+import type { StoreDocuments, StoreKey } from "@workspace/shared/types/store";
 
 const DB_NAME = "betterssb";
 const DB_VERSION = 1;
@@ -27,10 +23,10 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 /**
- * The store in this browser's IndexedDB, used when the extension isn't
- * installed. Changes reach other tabs through a BroadcastChannel.
+ * The website's store, in this browser's IndexedDB, with or without the
+ * extension. Changes reach other tabs through a BroadcastChannel.
  */
-export class IndexedDbStore implements LocalStore {
+export class IndexedDbStore {
   private db: Promise<IDBDatabase> | null = null;
   private readonly listeners = new Set<(key: StoreKey) => void>();
   private channel: BroadcastChannel | null = null;
@@ -78,13 +74,7 @@ export class IndexedDbStore implements LocalStore {
     return keys.filter(isStoreKey);
   }
 
-  /** Removes every document, after they've been moved to the extension. */
-  async clear(): Promise<void> {
-    const keys = await this.keys();
-    await this.run("readwrite", (s) => s.clear());
-    for (const key of keys) this.notify(key);
-  }
-
+  /** Calls `listener` with the key whenever a document changes, here or in another tab. */
   subscribe(listener: (key: StoreKey) => void): () => void {
     this.listeners.add(listener);
     if (!this.channel && typeof BroadcastChannel !== "undefined") {

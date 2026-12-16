@@ -1,76 +1,21 @@
 /**
- * The website's way into the extension, over `window.postMessage` on the
- * website's origin only. Just the requests `parseBridgeRequest` allows cross:
- * the DARS audit, Banner status and sign-in, the shared store, Banner's
- * registration terms and plans, the student's transcript and auto-register
- * setup. No Banner registration call crosses, and the
- * extension checks a queue before turning it on.
+ * Relays allowed website requests to the background worker and posts replies
+ * and state-change events back to the website.
  */
-import { AUTO_REG_RUN_STATE_KEY } from "@/lib/auto-reg-run-state";
-import { AUTO_REG_QUEUE_KEY } from "@/lib/auto-reg-queue-storage";
+import { AUTO_REG_STATE_KEY } from "@/lib/auto-reg-storage";
 import { BANNER_CONNECTION_KEY } from "@/lib/banner-session";
 import { WEB_ORIGIN } from "@/lib/config";
 import { originMatchPattern } from "@/lib/match-pattern";
-import { sendMessage } from "@/lib/messaging";
-import { extensionStore } from "@/lib/local-store";
+import { sendMessage, type ExtensionResponse } from "@/lib/messaging";
+import { isBannerConnection } from "@workspace/shared/lib/banner-connection";
 import {
   BRIDGE_SOURCE,
+  EXTENSION_VERSION_ATTRIBUTE,
   parseBridgeRequest,
   type BridgeEvent,
-  type BridgeRequest,
+  type BridgeEventData,
   type BridgeResponse,
 } from "@workspace/shared/lib/bridge";
-import { isRecord } from "@workspace/shared/lib/guards";
-
-type Reply = Omit<BridgeResponse, "source" | "dir" | "id">;
-
-async function handle(request: BridgeRequest): Promise<Reply> {
-  switch (request.type) {
-    case "DARS_RUN_AUDIT":
-      return sendMessage({ type: "DARS_RUN_AUDIT", payload: {} });
-    case "BANNER_STATUS":
-    case "BANNER_OPEN_SIGN_IN":
-      return sendMessage({ type: request.type, payload: {} });
-    case "STORE_KEYS":
-      return { success: true, data: await extensionStore.keys() };
-    case "STORE_GET":
-      return { success: true, data: await extensionStore.get(request.key) };
-    case "STORE_DELETE":
-      await extensionStore.delete(request.key);
-      return { success: true };
-    case "STORE_SET":
-      await extensionStore.set(request.key, request.value);
-      return { success: true };
-    case "AUTOREG_GET":
-    case "AUTOREG_ARM":
-    case "AUTOREG_DISARM":
-      return sendMessage({ type: request.type, payload: {} });
-    case "AUTOREG_SAVE_QUEUE":
-      return sendMessage({
-        type: "AUTOREG_SAVE_QUEUE",
-        payload: { queue: request.queue },
-      });
-    // Read-only Banner lookups; nothing that registers crosses the bridge.
-    case "BANNER_REG_TERMS":
-      return sendMessage({ type: "SSB_REG_GET_TERMS", payload: {} });
-    case "BANNER_REG_PLANS":
-      return sendMessage({
-        type: "SSB_REG_GET_PLANS",
-        payload: { term: request.term },
-      });
-    case "BANNER_TRANSCRIPT":
-      return sendMessage({ type: "SSB_GET_TRANSCRIPT", payload: {} });
-  }
-}
-
-function hasRequestId(data: unknown): data is { id: string } {
-  return (
-    isRecord(data) &&
-    data.source === BRIDGE_SOURCE &&
-    data.dir === "request" &&
-    typeof data.id === "string"
-  );
-}
 
 export default defineContentScript({
   // Only the website (WXT_WEB_ORIGIN): any page here can drive the bridge.
@@ -80,56 +25,50 @@ export default defineContentScript({
   // reach the background. `ctx` stops its listeners, so only the new copy
   // answers, rather than the old one refusing requests it doesn't know.
   main(ctx) {
-    const origin = window.location.origin;
+    const origin = new URL(WEB_ORIGIN).origin;
+    // The injected match pattern also covers other ports on this host.
+    if (window.location.origin !== origin) return;
 
     // Lets the page detect that the extension is installed.
-    document.documentElement.dataset.betterssbExtension =
-      browser.runtime.getManifest().version;
+    document.documentElement.setAttribute(
+      EXTENSION_VERSION_ATTRIBUTE,
+      browser.runtime.getManifest().version,
+    );
 
-    const unsubscribe = extensionStore.subscribe((key) => {
+    const postEvent = (data: BridgeEventData) => {
       const event: BridgeEvent = {
         source: BRIDGE_SOURCE,
         dir: "event",
-        type: "STORE_CHANGED",
-        key,
+        ...data,
       };
       window.postMessage(event, origin);
-    });
-    ctx.onInvalidated(unsubscribe);
+    };
 
-    // The website refreshes auto-register when it's armed, run or edited elsewhere.
     const onStorageChanged = (
       changes: Record<string, Browser.storage.StorageChange>,
-      area: string,
     ) => {
-      if (area !== "local") return;
-      if (AUTO_REG_RUN_STATE_KEY in changes || AUTO_REG_QUEUE_KEY in changes) {
-        const event: BridgeEvent = {
-          source: BRIDGE_SOURCE,
-          dir: "event",
-          type: "AUTOREG_CHANGED",
-        };
-        window.postMessage(event, origin);
-      }
-      // The student signed in to or out of Banner.
-      if (BANNER_CONNECTION_KEY in changes) {
-        const event: BridgeEvent = {
-          source: BRIDGE_SOURCE,
-          dir: "event",
+      if (AUTO_REG_STATE_KEY in changes) postEvent({ type: "AUTOREG_CHANGED" });
+      const bannerChange = changes[BANNER_CONNECTION_KEY];
+      if (bannerChange) {
+        const connection: unknown = bannerChange.newValue;
+        postEvent({
           type: "BANNER_CHANGED",
-        };
-        window.postMessage(event, origin);
+          connection: isBannerConnection(connection) ? connection : undefined,
+        });
       }
     };
-    browser.storage.onChanged.addListener(onStorageChanged);
+    browser.storage.local.onChanged.addListener(onStorageChanged);
     ctx.onInvalidated(() =>
-      browser.storage.onChanged.removeListener(onStorageChanged),
+      browser.storage.local.onChanged.removeListener(onStorageChanged),
     );
 
     ctx.addEventListener(window, "message", async (event: MessageEvent) => {
-      if (event.source !== window || !hasRequestId(event.data)) return;
-      const { id } = event.data;
-      const reply = (res: Reply) => {
+      if (event.source !== window || event.origin !== origin) return;
+      const parsed = parseBridgeRequest(event.data);
+      if (!parsed) return;
+      const { id, message } = parsed;
+
+      const reply = (res: ExtensionResponse) => {
         const response: BridgeResponse = {
           source: BRIDGE_SOURCE,
           dir: "response",
@@ -139,13 +78,12 @@ export default defineContentScript({
         window.postMessage(response, origin);
       };
 
-      const parsed = parseBridgeRequest(event.data);
-      if (!parsed) {
+      if (!message) {
         reply({ success: false, error: "That request isn't allowed." });
         return;
       }
       try {
-        reply(await handle(parsed.request));
+        reply(await sendMessage(message));
       } catch (err) {
         reply({
           success: false,

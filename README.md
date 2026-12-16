@@ -57,14 +57,14 @@ betterssb/
 
 ### How It Works
 
-1. **Website** — Where students do the real work, in three groups in the top bar: search, schedule builder and planner ("Planning"), auto-register setup and the seat tracker ("Registration"), then records and the advisor ("Your degree"). Below 1024 px the page links move into a menu; settings sit in the gear menu. Guests use all of it but the seat tracker, which emails their Google address; data is saved in the browser (IndexedDB), or in the extension once it's installed.
+1. **Website** — Where students do the real work, in three groups in the top bar: search, schedule builder and planner ("Planning"), auto-register setup and the seat tracker ("Registration"), then records and the advisor ("Your degree"). Below 1024 px the page links move into a menu; settings sit in the gear menu. Guests use all of it but the seat tracker, which emails their Google address; data is saved in the browser (IndexedDB), with or without the extension.
 2. **Popup** — The extension's front door. Until the student agrees to its data disclosure (`lib/data-consent.ts`, which the Chrome Web Store's User Data Policy requires), it shows only that, a "!" badge marks the icon, the background answers no request and the Banner overlay stays off. After that: one line on what it does, whether you're signed in to Banner (with a sign-in button when you're not, and a sign-out button when you are), when an armed auto-register run is set for, **Open BetterSSB**, and every request the extension sent, with no filter (method, endpoint, status, site and time; repeats within five minutes are one row with a count). Everything else, disarming included, is on the website; Chrome notifications cover a finished or failed run and a sign-out while armed.
 3. **Content Script** — Runs only on Temple's Banner registration pages (`https://prd-xereg.temple.edu/StudentRegistrationSsb/*`; the URLs live in `apps/extension/lib/temple-urls.ts`). It hosts the Banner overlay, and while auto-register is armed it restarts the page's own idle-logout timer so an open Banner tab can't end the session. The overlay reads Banner's class search results grid (Browse Classes, Plan Ahead, Find Classes) and adds a Rate My Professors score before each instructor. Each rating renders in its own shadow root, so Banner's styles and ours never mix; one setting ("Show ratings on Banner" in the website's settings) turns it off.
-4. **Web bridge** — A content script on the website's origin that passes a fixed list of requests between the page and the extension (`packages/shared/src/lib/bridge.ts`): the shared store, Banner status and sign-in, the DARS audit, the transcript, the auto-register queue and arming, and Banner registration terms and plans. Anything else is dropped. Its `matches` are the website's origin (`WXT_WEB_ORIGIN`) and nothing else.
-5. **Background Service Worker** — Rating lookups for the Banner overlay, Banner calls made with the student's cookies (registration terms and plans, the transcript from Banner Self-Service, the auto-register submit; no Banner tab needed), DARS audit runs (no DARS tab needed), the Banner sign-in check (which, while a run is armed, also keeps the session alive), the Banner sign-in tab the website and popup open (closed once the student is signed in, back on the tab that opened it), auto-register (queue, arming checks, the one-shot alarm, a keep-awake while armed, retries, notifications) and `chrome.storage`. Every request the extension sends goes through `lib/logged-fetch.ts`: Banner and DARS with the student's sign-in, and the BetterSSB API's rating lookups, whose client takes it as its `fetch`. It logs each one's method, URL and status to the `requestLog` store document for the popup; Banner's cache-buster and session-id parameters and DARS's `crossApp` (which carries the student's ID) are dropped, repeats within five minutes become one entry with a count, and only the last 500 are kept. Bodies, headers and cookies are never logged.
+4. **Web bridge** — A content script on the website's origin that passes a fixed list of requests between the page and the extension (`packages/shared/src/lib/bridge.ts`): Banner status and sign-in, the Banner ratings setting, the DARS audit, the transcript, the auto-register queue and arming, and Banner registration terms and plans. Anything else is dropped. Its `matches` are the website's origin (`WXT_WEB_ORIGIN`) and nothing else.
+5. **Background Service Worker** — Rating lookups for the Banner overlay, Banner calls made with the student's cookies (registration terms and plans, the transcript from Banner Self-Service, the auto-register submit; no Banner tab needed), DARS audit runs (no DARS tab needed), the Banner sign-in check (which, while a run is armed, also keeps the session alive), the Banner sign-in tab the website and popup open (closed once the student is signed in, back on the tab that opened it), auto-register (queue, arming checks, the one-shot alarm, a keep-awake while armed, retries, notifications) and the extension's own `chrome.storage.local` data. Every request the extension sends goes through `lib/logged-fetch.ts`: Banner and DARS with the student's sign-in, and the BetterSSB API's rating lookups, whose client takes it as its `fetch`. It logs each one's method, URL and status to its own `chrome.storage.local` key for the popup; Banner's cache-buster and session-id parameters and DARS's `crossApp` (which carries the student's ID) are dropped, repeats within five minutes become one entry with a count, and only the last 500 are kept. Bodies, headers and cookies are never logged.
 6. **Backend API** — A proxy for Banner's public class search (terms, subjects, sections; cached in Redis, where a search stays fresh for a minute, one request at a time asks Banner again, and the last answer stands in while Banner isn't responding), Rate My Professors ratings (Temple's roster in Redis, matched by name in memory and re-synced in the background when a lookup finds it a day old, with `wait_until` keeping the Vercel Function alive until the sync ends), the schedule builder (`app/modules/schedule`: it loads a plan's sections from that search, applies the rules, ranks every conflict-free week and counts them, so the website only shows and re-ranks them), DARS audit and transcript parsing, and the advisor chat.
 
-**Local-first data.** Settings, plans per term, the stored audit and transcript, advisor threads and the extension's request log are documents in one store (`packages/shared/src/types/store.ts`). The website keeps them in IndexedDB; with the extension installed, `chrome.storage.local` is the single copy, which the website reaches through the bridge (anything saved locally first is merged in once). The popup and the overlay read the same documents.
+**Local-first data.** Settings, plans per term, the stored audit and transcript, advisor threads and plan preferences are documents in one store (`packages/shared/src/types/store.ts`), which the website keeps in IndexedDB whether or not the extension is installed; they never cross the bridge. The extension's `chrome.storage.local` holds only what the extension itself runs on: data consent, the Banner sign-in state, the auto-register queue and run, whether to show ratings on Banner (set from the website's settings through the bridge) and the request log the popup lists.
 
 **Where each feature lives**
 
@@ -79,18 +79,18 @@ betterssb/
 
 ## Tech Stack
 
-| Layer               | Technology                                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Website Framework   | [Next.js](https://nextjs.org) 16 App Router; every page is prerendered as static HTML                                                            |
-| Extension Framework | [WXT](https://wxt.dev) v0.21                                                                                                                     |
-| UI                  | React 19, TypeScript, Tailwind CSS 4, shadcn/ui on Base UI                                                                                       |
-| State               | Local-first store: IndexedDB on the website, `chrome.storage.local` in the extension, shared through the web bridge; TanStack Query for API data |
-| Backend             | FastAPI, Python 3.14                                                                                                                             |
-| Database            | PostgreSQL 18 (Docker), SQLAlchemy 2                                                                                                             |
-| Cache               | Redis 8 (Docker), short-lived data only                                                                                                          |
-| Auth                | Google OAuth 2.0 / OpenID Connect (Authlib), server-side sessions                                                                                |
-| AI / LLM            | Gemini API                                                                                                                                       |
-| RMP Data            | Rate My Professor GraphQL API                                                                                                                    |
+| Layer               | Technology                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Website Framework   | [Next.js](https://nextjs.org) 16 App Router; every page is prerendered as static HTML                                                             |
+| Extension Framework | [WXT](https://wxt.dev) v0.21                                                                                                                      |
+| UI                  | React 19, TypeScript, Tailwind CSS 4, shadcn/ui on Base UI                                                                                        |
+| State               | Local-first store in the website's IndexedDB; `chrome.storage.local` only for the extension's own data; TanStack Query for API and extension data |
+| Backend             | FastAPI, Python 3.14                                                                                                                              |
+| Database            | PostgreSQL 18 (Docker), SQLAlchemy 2                                                                                                              |
+| Cache               | Redis 8 (Docker), short-lived data only                                                                                                           |
+| Auth                | Google OAuth 2.0 / OpenID Connect (Authlib), server-side sessions                                                                                 |
+| AI / LLM            | Gemini API                                                                                                                                        |
+| RMP Data            | Rate My Professor GraphQL API                                                                                                                     |
 
 ## Getting Started
 
@@ -104,6 +104,7 @@ betterssb/
 ### Setup
 
 ```bash
+cp apps/extension/.env.example apps/extension/.env
 pnpm install                          # JS dependencies for every workspace package
 cd apps/api
 cp .env.example .env                  # then fill in your secrets
@@ -136,7 +137,7 @@ ENVIRONMENT=production uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --
 
 Behind a load balancer or reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address so client IPs are read from `X-Forwarded-For`. `WEB_CONCURRENCY` can replace `--workers`.
 
-The API adds `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy: frame-ancestors 'none'` to every response ([OWASP REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#security-headers)). Set `Strict-Transport-Security` at the HTTPS proxy, where it also covers the web app's pages. `--no-server-header` drops Uvicorn's `Server` header.
+The API adds `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: frame-ancestors 'none'` to every response ([OWASP REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#security-headers)). Set `Strict-Transport-Security` at the HTTPS proxy, where it also covers the web app's pages. `--no-server-header` drops Uvicorn's `Server` header.
 
 The app never creates tables itself. After changing a model, generate a migration with `uv run alembic revision --autogenerate -m "..."`, review it, and commit it. Run `alembic upgrade head` as a deploy step before starting the new version.
 
@@ -157,14 +158,14 @@ Set these in the project's environment variables:
 - `SITE_URL=https://<domain>` for the website.
 - Sentry: `SENTRY_DSN` (project `betterssb-api`), `NEXT_PUBLIC_SENTRY_DSN` (project `betterssb-web`) and `SENTRY_AUTH_TOKEN`, a Sentry organization token the web build uses to upload source maps and create the release. Without the token, builds still pass but browser stack traces stay minified and no release is created. Both apps report only in production, tagging events with the environment and the deployed commit as the release. The web build creates that release in both projects, records the deploy and, on production deploys, attaches the commits, which needs Sentry's GitHub integration with this repository added.
 
-Postgres uses two connection strings, which Neon's Vercel integration sets for you:
+Postgres uses two connection strings, both in asyncpg's form (`postgresql+asyncpg://…?ssl=require`):
 
 | Variable                | Purpose                                                    |
 | ----------------------- | ---------------------------------------------------------- |
 | `DATABASE_URL`          | The FastAPI app's SQLAlchemy engine, through Neon's pooler |
 | `DATABASE_URL_UNPOOLED` | Alembic migrations and database administration, direct     |
 
-Neon's PgBouncer runs in transaction mode, which migration tools may not support, so Alembic uses the direct connection and falls back to `DATABASE_URL` when it's unset. Neon's `postgresql://…?sslmode=require&channel_binding=require` strings can be pasted as-is: the API switches them to asyncpg and maps `sslmode` to asyncpg's `ssl`. asyncpg has no channel binding, so that parameter is dropped.
+Neon's PgBouncer runs in transaction mode, which migration tools may not support, so Alembic uses the direct connection and falls back to `DATABASE_URL` when it's unset.
 
 Production builds run migrations themselves. The API's `[tool.vercel.scripts]` build (`apps/api/scripts/vercel_build.py`) runs `alembic upgrade head` with `DATABASE_URL_UNPOOLED` after Vercel installs dependencies and before the new version goes live, so a failed migration fails the deploy and the previous version keeps serving. Preview builds skip it, so a pull request never changes production's schema before it's merged. The script needs Vercel's system environment variables (`VERCEL_ENV`) exposed to the build, which is the default.
 
@@ -205,7 +206,7 @@ The application has two environments: `production` and `development`.
 
 - **Website:** Next.js selects development for `pnpm dev` and production for `pnpm build` / `pnpm start`.
 - **Extension:** WXT selects development for `pnpm dev` and production for `pnpm build`.
-- **API:** `ENVIRONMENT` accepts only `production` or `development`. It defaults to development locally and uses `VERCEL_ENV` on Vercel when unset. Set `ENVIRONMENT=production` on other production hosts.
+- **API:** `ENVIRONMENT` is `production` or `development`. It defaults to development locally and uses `VERCEL_ENV` on Vercel when unset. Set `ENVIRONMENT=production` on other production hosts.
 
 Test runners use development application settings. Keep local values in `.env`; provide production values through the deployment host (or `.env.production` for web and extension builds).
 
@@ -220,7 +221,7 @@ GOOGLE_CLIENT_ID=...           # Google Cloud Console → OAuth client ID (Web a
 GOOGLE_CLIENT_SECRET=...       # Matching secret
 GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback
 FRONTEND_URL=http://localhost:3000
-SESSION_SECRET=...             # Required, 32+ chars: openssl rand -hex 32
+SESSION_SECRET=...             # openssl rand -hex 32
 GOOGLE_API_KEY=...             # Required for chatbot
 GROQ_API_KEY=...               # Enables the Qwen fallback on Groq
 SMTP_USERNAME=...              # Gmail address the seat tracker sends from
@@ -235,8 +236,6 @@ Students sign in with Google on the Seats page, the only place that needs it, an
 The check needs `Authorization: Bearer $CRON_SECRET` and is left out of the OpenAPI schema, since a scheduler calls it, not the website. [cron-job.org](https://cron-job.org) runs it every minute: create a job for `https://<domain>/api/seat-watches:check` with the POST method, an every-minute schedule and, under Advanced → Headers, `Authorization: Bearer <CRON_SECRET>`. (Vercel Cron would work too, but per-minute crons need a Pro plan.) Overlapping runs are skipped through a 55-second Redis lock and answer `409`.
 
 Emails go out through Gmail's SMTP server (`smtp.gmail.com:465`) from `SMTP_USERNAME`, a Gmail account kept for BetterSSB, signed in with an [app password](https://myaccount.google.com/apppasswords). App passwords need 2-Step Verification on that account and are revoked when its password changes. Gmail stops an account from sending for up to a day after about 500 emails in a day. Without these settings, development logs each email and production turns the check off (`503`).
-
-The API won't start without `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and a valid `SESSION_SECRET`.
 
 The advisor uses PydanticAI with Gemini 3.8 Flash and, when `GROQ_API_KEY` is set, Qwen3.8 27B on Groq. New chats start with Gemini and low thinking effort; the composer’s “Think deeper” toggle enables high effort on either provider. Each saved chat retains its effort and the provider that last completed a reply. Model-not-found, rate-limit and server errors before the model’s first stream event trigger a fallback to the other provider, including a return from Groq to Gemini. Failures after streaming starts end the reply without combining answers or changing the saved provider.
 
@@ -257,11 +256,11 @@ The API has no CORS. The web app calls it same-origin at `/api`: Next.js rewrite
 
 The website and the extension run as guests today: account sync is a later phase, so neither shows a sign-in button yet. The endpoints above and `apps/web/src/lib/auth.ts` stay in place for it. When sign-in is added, both clients will go through the backend and never talk to Google or hold a token: the website links to `/api/auth/google` and reads `/api/users/me`; the extension's requests use `credentials: "include"`, and its host permission for the API lets the same session cookie through.
 
-The extension reads its config at build time. Copy `apps/extension/.env.example` to `apps/extension/.env` (or `.env.production` for release builds):
+Copy `apps/extension/.env.example` to `apps/extension/.env` before installing, starting or building the extension. Put the production origins in `apps/extension/.env.production`.
 
 ```env
 WXT_API_ORIGIN=http://localhost:8000   # Backend API origin; paths start with /api
-WXT_WEB_ORIGIN=http://localhost:3000   # The website, opened from the popup
+WXT_WEB_ORIGIN=http://localhost:3000   # The exact website origin used by the web bridge and popup
 ```
 
 The website reads `NEXT_PUBLIC_EXTENSION_INSTALL_URL` the same way, plus `SITE_URL` (its public origin, for canonical links, the sitemap and social cards) and `API_ORIGIN` (where `/api` is proxied). See `apps/web/.env.example`.

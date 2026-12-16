@@ -14,26 +14,24 @@ describe("parseBridgeRequest", () => {
   it("accepts the allowed requests", () => {
     expect(parseBridgeRequest(request("DARS_RUN_AUDIT"))).toEqual({
       id: "r1",
-      request: { type: "DARS_RUN_AUDIT" },
+      message: { type: "DARS_RUN_AUDIT", payload: {} },
     });
-    expect(parseBridgeRequest(request("BANNER_TRANSCRIPT"))?.request).toEqual({
+    expect(parseBridgeRequest(request("BANNER_TRANSCRIPT"))?.message).toEqual({
       type: "BANNER_TRANSCRIPT",
+      payload: {},
     });
-    expect(parseBridgeRequest(request("BANNER_OPEN_SIGN_IN"))?.request).toEqual(
-      { type: "BANNER_OPEN_SIGN_IN" },
+    expect(parseBridgeRequest(request("BANNER_OPEN_SIGN_IN"))?.message).toEqual(
+      { type: "BANNER_OPEN_SIGN_IN", payload: {} },
     );
-    expect(
-      parseBridgeRequest(request("STORE_GET", { key: "plan:202703" })),
-    ).toEqual({ id: "r1", request: { type: "STORE_GET", key: "plan:202703" } });
+    expect(parseBridgeRequest(request("BANNER_RATINGS_GET"))).toEqual({
+      id: "r1",
+      message: { type: "BANNER_RATINGS_GET", payload: {} },
+    });
     expect(
       parseBridgeRequest(
-        request("STORE_SET", { key: "settings", value: { term: "202703" } }),
-      )?.request,
-    ).toEqual({
-      type: "STORE_SET",
-      key: "settings",
-      value: { term: "202703" },
-    });
+        request("BANNER_RATINGS_SET", { show: false, extra: true }),
+      )?.message,
+    ).toEqual({ type: "BANNER_RATINGS_SET", payload: { show: false } });
   });
 
   it("accepts a well-formed auto-register queue", () => {
@@ -43,16 +41,20 @@ describe("parseBridgeRequest", () => {
       scheduledRunAt: "2026-11-14T07:00",
     };
     expect(
-      parseBridgeRequest(request("AUTOREG_SAVE_QUEUE", { queue }))?.request,
-    ).toEqual({ type: "AUTOREG_SAVE_QUEUE", queue });
+      parseBridgeRequest(request("AUTOREG_SAVE_QUEUE", { queue }))?.message,
+    ).toEqual({ type: "AUTOREG_SAVE_QUEUE", payload: { queue } });
     expect(
       parseBridgeRequest(request("BANNER_REG_PLANS", { term: "202703" }))
-        ?.request,
-    ).toEqual({ type: "BANNER_REG_PLANS", term: "202703" });
+        ?.message,
+    ).toEqual({ type: "BANNER_REG_PLANS", payload: { term: "202703" } });
   });
 
   it.each([
     ["an unknown type", request("SSB_REG_SUBMIT_BATCH")],
+    [
+      "an extension-only request",
+      request("FETCH_RATING", { name: "Example Instructor" }),
+    ],
     [
       "a queue with a bad CRN",
       request("AUTOREG_SAVE_QUEUE", {
@@ -77,20 +79,24 @@ describe("parseBridgeRequest", () => {
     ],
     ["a plans lookup without a term", request("BANNER_REG_PLANS")],
     [
-      "an unknown key",
-      request("STORE_GET", { key: "betterssb:autoRegRunState" }),
+      "a store request, which stays on the website",
+      request("STORE_GET", { key: "settings" }),
     ],
-    ["a malformed plan key", request("STORE_GET", { key: "plan:../x" })],
-    ["a set without a value", request("STORE_SET", { key: "settings" })],
+    ["a ratings setting without a value", request("BANNER_RATINGS_SET")],
     [
-      "a plan that isn't a plan",
-      request("STORE_SET", { key: "plan:202703", value: { sections: 1 } }),
+      "a ratings setting that isn't true or false",
+      request("BANNER_RATINGS_SET", { show: "no" }),
     ],
-    ["another source", { ...request("BANNER_STATUS"), source: "evil" }],
+  ])("rejects %s and preserves the request ID", (_name, data) => {
+    expect(parseBridgeRequest(data)).toEqual({ id: "r1", message: null });
+  });
+
+  it.each([
+    ["another source", { ...request("BANNER_STATUS"), source: "other" }],
     ["a response", { ...request("BANNER_STATUS"), dir: "response" }],
     ["a missing id", { ...request("BANNER_STATUS"), id: 5 }],
     ["null", null],
-  ])("rejects %s", (_name, data) => {
+  ])("ignores %s", (_name, data) => {
     expect(parseBridgeRequest(data)).toBeNull();
   });
 });
@@ -105,19 +111,30 @@ describe("isBridgeResponse", () => {
     };
     expect(isBridgeResponse(res, "a")).toBe(true);
     expect(isBridgeResponse(res, "b")).toBe(false);
+    expect(isBridgeResponse({ ...res, success: "yes" }, "a")).toBe(false);
+    expect(isBridgeResponse({ ...res, error: 123 }, "a")).toBe(false);
   });
 });
 
 describe("isBridgeEvent", () => {
-  it("recognizes store changes for known keys", () => {
-    const event = {
-      source: BRIDGE_SOURCE,
-      dir: "event",
-      type: "STORE_CHANGED",
-    };
-    expect(isBridgeEvent({ ...event, key: "audit" })).toBe(true);
-    expect(isBridgeEvent({ ...event, key: "nope" })).toBe(false);
+  it("recognizes auto-register and Banner changes only", () => {
+    const event = { source: BRIDGE_SOURCE, dir: "event" };
     expect(isBridgeEvent({ ...event, type: "AUTOREG_CHANGED" })).toBe(true);
     expect(isBridgeEvent({ ...event, type: "BANNER_CHANGED" })).toBe(true);
+    expect(
+      isBridgeEvent({
+        ...event,
+        type: "BANNER_CHANGED",
+        connection: "signed-out",
+      }),
+    ).toBe(true);
+    expect(
+      isBridgeEvent({
+        ...event,
+        type: "BANNER_CHANGED",
+        connection: "invalid",
+      }),
+    ).toBe(false);
+    expect(isBridgeEvent({ ...event, type: "STORE_CHANGED" })).toBe(false);
   });
 });

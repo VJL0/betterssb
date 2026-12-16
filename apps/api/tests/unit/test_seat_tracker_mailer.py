@@ -19,15 +19,6 @@ from app.modules.seat_tracker.mailer import (
 EMAIL = Email(to="student@gmail.com", subject="Seat open", text="1 seat is open.")
 
 
-def settings(**overrides: str) -> Settings:
-    return Settings(
-        GOOGLE_CLIENT_ID="id",
-        GOOGLE_CLIENT_SECRET="secret",
-        SESSION_SECRET="s" * 32,
-        **overrides,
-    )
-
-
 class FakeSmtp:
     """Stands in for smtplib.SMTP_SSL and records what it was asked to do."""
 
@@ -94,7 +85,7 @@ class TestGmailMailer:
 class TestCreateMailer:
     def test_uses_gmail_with_an_app_password(self):
         mailer = create_mailer(
-            settings(SMTP_USERNAME="alerts@gmail.com", SMTP_PASSWORD="app-password")
+            Settings(SMTP_USERNAME="alerts@gmail.com", SMTP_PASSWORD="app-password")
         )
         assert isinstance(mailer, GmailMailer)
         assert mailer.sender == "BetterSSB <alerts@gmail.com>"
@@ -104,6 +95,6 @@ class TestCreateMailer:
     )
     def test_without_gmail_logs_in_development_only(self, environment, expected):
         mailer = create_mailer(
-            settings(ENVIRONMENT=environment, SMTP_USERNAME="", SMTP_PASSWORD="")
+            Settings(ENVIRONMENT=environment, SMTP_USERNAME="", SMTP_PASSWORD="")
         )
         assert mailer is None if expected is None else isinstance(mailer, expected)

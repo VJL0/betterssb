@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { addRequest, loggableUrl, REQUEST_LOG_LIMIT } from "./request-log";
+import {
+  addRequest,
+  isRequestLog,
+  loggableUrl,
+  REQUEST_LOG_LIMIT,
+} from "./request-log";
 
 const MENU = {
   method: "GET",
@@ -68,5 +73,13 @@ describe("addRequest", () => {
     }
     expect(log.entries).toHaveLength(REQUEST_LOG_LIMIT);
     expect(log.entries[0]!.url).toBe(`${MENU.url}?n=${REQUEST_LOG_LIMIT + 5}`);
+  });
+});
+
+describe("isRequestLog", () => {
+  it("wants a list of entries", () => {
+    expect(isRequestLog({ entries: [], updatedAt: "" })).toBe(true);
+    expect(isRequestLog({ entries: "none" })).toBe(false);
+    expect(isRequestLog(null)).toBe(false);
   });
 });

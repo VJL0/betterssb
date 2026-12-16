@@ -6,11 +6,7 @@ from pathlib import Path
 os.environ["ENVIRONMENT"] = "development"
 
 # Point at an in-memory SQLite DB before any app imports touch the engine.
-os.environ.setdefault(
-    "DATABASE_URL",
-    "sqlite+aiosqlite:///",
-)
-os.environ.setdefault("SESSION_SECRET", "test-secret-key-for-tests-at-least-32-bytes")
+os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///")
 os.environ.setdefault("GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
 os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-client-secret")
 

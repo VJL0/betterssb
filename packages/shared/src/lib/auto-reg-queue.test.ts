@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armProblem, countdown, isAutoRegSnapshot } from "./auto-reg-queue";
+import { armProblem, countdown, isAutoRegState } from "./auto-reg-queue";
 
 const NOW = new Date("2026-10-17T12:00:00").getTime();
 const queue = {
@@ -35,22 +35,22 @@ describe("countdown", () => {
   });
 });
 
-describe("isAutoRegSnapshot", () => {
-  const snapshot = {
-    term: "202703",
-    crns: ["41207"],
-    scheduledRunAt: "2026-11-14T07:00",
-    armed: false,
-    lastResult: null,
-  };
+describe("isAutoRegState", () => {
+  const snapshot = { queue, run: { status: "idle", lastResult: null } };
 
   it("accepts the extension's snapshot", () => {
-    expect(isAutoRegSnapshot(snapshot)).toBe(true);
+    expect(isAutoRegState(snapshot)).toBe(true);
   });
 
   it("rejects a snapshot with the wrong field types", () => {
-    expect(isAutoRegSnapshot({ ...snapshot, crns: "41207" })).toBe(false);
-    expect(isAutoRegSnapshot({ ...snapshot, armed: "yes" })).toBe(false);
-    expect(isAutoRegSnapshot({ ...snapshot, lastResult: {} })).toBe(false);
+    expect(
+      isAutoRegState({ ...snapshot, queue: { ...queue, crns: "41207" } }),
+    ).toBe(false);
+    expect(
+      isAutoRegState({ ...snapshot, run: { ...snapshot.run, status: "yes" } }),
+    ).toBe(false);
+    expect(
+      isAutoRegState({ ...snapshot, run: { ...snapshot.run, lastResult: {} } }),
+    ).toBe(false);
   });
 });

@@ -1,18 +1,15 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CircleXIcon, ExternalLinkIcon, PuzzleIcon } from "lucide-react";
 import { toast } from "sonner";
 import { queryError, type ClassSection } from "@workspace/api-client";
 import { armProblem } from "@workspace/shared/lib/auto-reg-queue";
 import { splitCourseCode } from "@workspace/shared/lib/plan";
 import { formatTermName } from "@workspace/shared/lib/terms";
-import type {
-  AutoRegQueue,
-  AutoRegSnapshot,
-} from "@workspace/shared/types/auto-reg";
+import type { AutoRegState } from "@workspace/shared/types/auto-reg";
 import type { SSBRegPlanHeader } from "@workspace/shared/types/ssb";
-import type { BannerConnection } from "@workspace/shared/types/store";
+import type { BannerConnection } from "@workspace/shared/lib/banner-connection";
 import {
   Alert,
   AlertDescription,
@@ -45,7 +42,6 @@ import { ButtonLink } from "@/components/button-link";
 import { useBannerConnection } from "@/hooks/use-banner-connection";
 import { openBannerSignIn } from "@/lib/extension";
 import { useCurrentTerm } from "@/hooks/use-current-term";
-import { useNow } from "@/hooks/use-now";
 import { usePlans } from "@/hooks/use-plans";
 import { useTerms } from "@/hooks/use-terms";
 import { BANNER_REGISTRATION_URL, EXTENSION_INSTALL_URL } from "@/lib/config";
@@ -225,23 +221,27 @@ function AutoRegister({
   connection,
   auto,
 }: {
-  snapshot: AutoRegSnapshot;
+  snapshot: AutoRegState;
   connection: BannerConnection | null;
   auto: ReturnType<typeof useAutoRegister>;
 }) {
   const { term: currentTerm } = useCurrentTerm();
   const proxyTerms = useTerms();
   const { plans } = usePlans();
-  const now = useNow(NOW_TICK_MS);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
   const crnInput = useRef<HTMLInputElement>(null);
   const connected = connection === "connected";
-  const term = snapshot.term || currentTerm?.code || "";
+  const term = snapshot.queue.term || currentTerm?.code || "";
   const registration = useBannerRegistration(connected, term);
   const bannerPlans = registration.plans.data?.plans ?? NO_BANNER_PLANS;
   // Every CRN, not just the ones no plan names: this is also the arm check.
-  const lookedUp = useLookedUpSections(term, snapshot.crns);
+  const lookedUp = useLookedUpSections(term, snapshot.queue.crns);
   const rows = queueRows(
-    snapshot.crns,
+    snapshot.queue.crns,
     term,
     plans,
     bannerPlans,
@@ -253,13 +253,13 @@ function AutoRegister({
       .flat()
       .map((s) => [s.courseReferenceNumber, s]),
   );
-  const queue: AutoRegQueue = {
+  const queue = {
     term,
-    crns: snapshot.crns,
-    scheduledRunAt: snapshot.scheduledRunAt,
+    crns: snapshot.queue.crns,
+    scheduledRunAt: snapshot.queue.scheduledRunAt,
   };
 
-  function save(patch: Partial<AutoRegQueue>) {
+  function save(patch: Partial<typeof queue>) {
     auto.save.mutate(
       { ...queue, ...patch },
       {
@@ -283,11 +283,12 @@ function AutoRegister({
     .filter((p) => p.term === term)
     .flatMap((p) => p.sections.map((s) => s.crn));
 
+  const armed = snapshot.run.status !== "idle";
   const canArm = connected && armProblem(queue, now) === null;
 
   const termOpen = registration.terms.data?.some((t) => t.code === term);
   const checks: ArmCheck[] = [
-    bannerCheck(connection, snapshot.armed),
+    bannerCheck(connection, armed),
     !term
       ? { label: "No term chosen", state: "bad" }
       : !connected || !registration.terms.data
@@ -298,10 +299,10 @@ function AutoRegister({
               label: `${termName} isn't open for registration in Banner`,
               state: "bad",
             },
-    crnCheck(snapshot.crns.length, term, lookedUp),
-    !snapshot.scheduledRunAt
+    crnCheck(snapshot.queue.crns.length, term, lookedUp),
+    !snapshot.queue.scheduledRunAt
       ? { label: "No registration time set", state: "bad" }
-      : new Date(snapshot.scheduledRunAt).getTime() <= now
+      : new Date(snapshot.queue.scheduledRunAt).getTime() <= now
         ? { label: "That time has passed", state: "bad" }
         : { label: "Registration time set", state: "ok" },
     {
@@ -319,9 +320,9 @@ function AutoRegister({
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-5">
           <ArmPanel
-            armed={snapshot.armed}
-            scheduledRunAt={snapshot.scheduledRunAt}
-            crnCount={snapshot.crns.length}
+            status={snapshot.run.status}
+            scheduledRunAt={snapshot.queue.scheduledRunAt}
+            crnCount={snapshot.queue.crns.length}
             checks={checks}
             canArm={canArm}
             pending={pending}
@@ -339,7 +340,7 @@ function AutoRegister({
           )}
           <QueueCard
             rows={rows}
-            armed={snapshot.armed}
+            armed={armed}
             sectionsByCrn={sectionsByCrn}
             lookingUp={lookedUp.pending}
             notFound={lookedUp.missing}
@@ -350,14 +351,16 @@ function AutoRegister({
             crnInput={crnInput}
             onChange={(crns) => save({ crns })}
           />
-          {snapshot.lastResult && <LastRun result={snapshot.lastResult} />}
+          {snapshot.run.lastResult && (
+            <LastRun result={snapshot.run.lastResult} />
+          )}
         </div>
 
         <RunSettings
           term={term}
           termOptions={termOptions}
-          scheduledRunAt={snapshot.scheduledRunAt}
-          armed={snapshot.armed}
+          scheduledRunAt={snapshot.queue.scheduledRunAt}
+          armed={armed}
           onTerm={(code) => save({ term: code })}
           onRunAt={(scheduledRunAt) => save({ scheduledRunAt })}
         />

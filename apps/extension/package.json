@@ -15,7 +15,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@workspace/api-client": "workspace:*",
     "@workspace/shared": "workspace:*",

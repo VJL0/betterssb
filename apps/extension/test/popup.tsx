@@ -32,8 +32,7 @@ function answer<K extends MessageType>(
  */
 export function answerBackground(handlers: Handlers) {
   const sent: ExtensionMessage[] = [];
-  // Chrome-style, like lib/messaging's onMessage: reply through sendResponse
-  // and return true to keep the channel open.
+  // Mirror the worker's Chrome reply channel.
   fakeBrowser.runtime.onMessage.addListener(
     (
       msg: ExtensionMessage,

@@ -6,7 +6,7 @@ import {
   emptyPlan,
   plannedSectionFrom,
 } from "@workspace/shared/lib/plan";
-import type { AutoRegSnapshot } from "@workspace/shared/types/auto-reg";
+import type { AutoRegState } from "@workspace/shared/types/auto-reg";
 import { axeViolations } from "@workspace/ui/test/axe";
 import { API, http, HttpResponse, server } from "@workspace/api-client/testing";
 import { classSection } from "@workspace/shared/testing/class-section";
@@ -72,13 +72,19 @@ function install(
     NonNullable<Parameters<typeof installFakeBridge>[0]>,
     "autoRegister"
   > & {
-    autoRegister?: Partial<AutoRegSnapshot>;
+    autoRegister?: {
+      queue?: Partial<AutoRegState["queue"]>;
+      run?: Partial<AutoRegState["run"]>;
+    };
   } = {},
 ) {
   bridge = installFakeBridge({
     registrationTerms: [SPRING],
     ...options,
-    autoRegister: { ...EMPTY_AUTO_REGISTER, ...options.autoRegister },
+    autoRegister: {
+      queue: { ...EMPTY_AUTO_REGISTER.queue, ...options.autoRegister?.queue },
+      run: { ...EMPTY_AUTO_REGISTER.run, ...options.autoRegister?.run },
+    },
   });
   return bridge;
 }
@@ -113,28 +119,11 @@ describe("RegisterPage", () => {
         name: "Add from your Spring 2027 plan",
       }),
     );
-    await waitFor(() => expect(fake.auto.current.crns).toEqual(["41207"]));
-    expect(fake.auto.current.term).toBe("202703");
+    await waitFor(() =>
+      expect(fake.auto.current.queue.crns).toEqual(["41207"]),
+    );
+    expect(fake.auto.current.queue.term).toBe("202703");
     expect(await screen.findByText("CIS 2168 · 001")).toBeTruthy();
-  });
-
-  it("checks a typed CRN before adding it", async () => {
-    const user = userEvent.setup();
-    const fake = install();
-    renderPage(<RegisterPage />);
-    const input = await screen.findByRole("textbox", { name: "Add CRN" });
-    await user.type(input, "123{Enter}");
-    expect(
-      screen.getByText("A CRN is 4 or 5 digits, like 41207."),
-    ).toBeTruthy();
-    await user.clear(input);
-    await user.type(input, "52018{Enter}");
-    expect(
-      await screen.findByText(
-        "No Spring 2027 section has CRN 52018. Check the number, or choose the term it's in.",
-      ),
-    ).toBeTruthy();
-    expect(fake.auto.current.crns).toEqual([]);
   });
 
   it("names a typed CRN no plan has, even before registration opens", async () => {
@@ -143,7 +132,9 @@ describe("RegisterPage", () => {
     renderPage(<RegisterPage />);
     const input = await screen.findByRole("textbox", { name: "Add CRN" });
     await user.type(input, "50067{Enter}");
-    await waitFor(() => expect(fake.auto.current.crns).toEqual(["50067"]));
+    await waitFor(() =>
+      expect(fake.auto.current.queue.crns).toEqual(["50067"]),
+    );
     expect(await screen.findByText("CIS 3441 · 702")).toBeTruthy();
     expect(screen.getByText("Software Security")).toBeTruthy();
     expect(await screen.findByText("1 of 1 CRNs found in Banner")).toBeTruthy();
@@ -158,7 +149,7 @@ describe("RegisterPage", () => {
         ),
       ),
     );
-    install({ autoRegister: { term: "202703", crns: ["41207"] } });
+    install({ autoRegister: { queue: { term: "202703", crns: ["41207"] } } });
     renderPage(<RegisterPage />);
     expect(
       await screen.findByText("Couldn't check every CRN with Banner"),
@@ -168,12 +159,14 @@ describe("RegisterPage", () => {
   it("arms after the checks pass and confirming, then locks the queue", async () => {
     const user = userEvent.setup();
     const fake = install({
-      autoRegister: { term: "202703", crns: ["41207"] },
+      autoRegister: { queue: { term: "202703", crns: ["41207"] } },
     });
     renderPage(<RegisterPage />);
     const at = await screen.findByLabelText("Register at");
     fireEvent.change(at, { target: { value: FUTURE } });
-    await waitFor(() => expect(fake.auto.current.scheduledRunAt).toBe(FUTURE));
+    await waitFor(() =>
+      expect(fake.auto.current.queue.scheduledRunAt).toBe(FUTURE),
+    );
     expect(await screen.findByText("1 of 1 CRNs found in Banner")).toBeTruthy();
     expect(
       screen.getByText("Spring 2027 is open for registration"),
@@ -183,7 +176,7 @@ describe("RegisterPage", () => {
       screen.getByRole("button", { name: "Turn on auto-register" }),
     );
     await user.click(await screen.findByRole("button", { name: "Turn on" }));
-    await waitFor(() => expect(fake.auto.current.armed).toBe(true));
+    await waitFor(() => expect(fake.auto.current.run.status).toBe("armed"));
     expect(
       await screen.findByText("Turn off auto-register to change your classes."),
     ).toBeTruthy();
@@ -193,7 +186,9 @@ describe("RegisterPage", () => {
   it("won't arm while Banner is signed out", async () => {
     install({
       banner: "signed-out",
-      autoRegister: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      autoRegister: {
+        queue: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      },
     });
     renderPage(<RegisterPage />);
     const signIn = await screen.findByRole("link", {
@@ -238,7 +233,9 @@ describe("RegisterPage", () => {
 
   it("follows Banner live as it signs out", async () => {
     const fake = install({
-      autoRegister: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      autoRegister: {
+        queue: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      },
     });
     renderPage(<RegisterPage />);
     expect(await screen.findByText("Signed in to Banner")).toBeTruthy();
@@ -250,47 +247,50 @@ describe("RegisterPage", () => {
   });
 
   it("leaves the time for the student to set", async () => {
-    const fake = install({ autoRegister: { term: "202703", crns: ["41207"] } });
+    const fake = install({
+      autoRegister: { queue: { term: "202703", crns: ["41207"] } },
+    });
     renderPage(<RegisterPage />);
     expect(await screen.findByText("Find it in TUportal.")).toBeTruthy();
-    expect(fake.auto.current.scheduledRunAt).toBe("");
+    expect(fake.auto.current.queue.scheduledRunAt).toBe("");
   });
 
   it("shows the last run by CRN", async () => {
     install({
       autoRegister: {
-        term: "202703",
-        crns: ["41207"],
-        lastResult: {
-          at: NOW,
-          ok: false,
-          registeredCount: 1,
-          waitlistedCount: 1,
-          failedCount: 1,
-          stagingFailures: [],
-          crnResults: [
-            {
-              crn: "41207",
-              label: "CIS 2168",
-              outcome: "registered",
-              detail: "Registered",
-            },
-            {
-              crn: "50067",
-              label: "CIS 3441",
-              outcome: "waitlisted",
-              detail: "Added to the waitlist",
-            },
-            {
-              crn: "52018",
-              label: "MATH 2101",
-              outcome: "failed",
-              detail: "Closed section",
-            },
-          ],
-          registeredHours: "4",
-          billingHours: "4",
-          summary: "1 registered, 1 waitlisted, 1 failed",
+        queue: { term: "202703", crns: ["41207"] },
+        run: {
+          lastResult: {
+            at: NOW,
+            ok: false,
+            registeredCount: 1,
+            waitlistedCount: 1,
+            failedCount: 1,
+            stagingFailures: [],
+            crnResults: [
+              {
+                crn: "41207",
+                label: "CIS 2168",
+                outcome: "registered",
+                detail: "Registered",
+              },
+              {
+                crn: "50067",
+                label: "CIS 3441",
+                outcome: "waitlisted",
+                detail: "Added to the waitlist",
+              },
+              {
+                crn: "52018",
+                label: "MATH 2101",
+                outcome: "failed",
+                detail: "Closed section",
+              },
+            ],
+            registeredHours: "4",
+            billingHours: "4",
+            summary: "1 registered, 1 waitlisted, 1 failed",
+          },
         },
       },
     });
@@ -304,7 +304,9 @@ describe("RegisterPage", () => {
 
   it("has no accessibility violations", async () => {
     install({
-      autoRegister: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      autoRegister: {
+        queue: { term: "202703", crns: ["41207"], scheduledRunAt: FUTURE },
+      },
     });
     const { container } = await renderWithPlan();
     await screen.findByText("CIS 2168 · 001");

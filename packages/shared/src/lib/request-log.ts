@@ -1,4 +1,5 @@
-import type { RequestLog, RequestLogEntry } from "../types/store";
+import type { RequestLog, RequestLogEntry } from "../types/request-log";
+import { isRecord } from "./guards";
 
 /** The most entries kept, so the log can't grow chrome.storage without end. */
 export const REQUEST_LOG_LIMIT = 500;
@@ -51,4 +52,9 @@ export function addRequest(
     ? [{ ...latest, count: (latest.count ?? 1) + 1, at }, ...older]
     : [{ ...request, at }, ...entries];
   return { entries: next.slice(0, REQUEST_LOG_LIMIT), updatedAt: at };
+}
+
+/** Whether `value` has the outline of a saved request log. */
+export function isRequestLog(value: unknown): value is RequestLog {
+  return isRecord(value) && Array.isArray(value.entries);
 }

@@ -1,8 +1,9 @@
-import type { RequestLogEntry } from "@workspace/shared/types/store";
+import type { RequestLogEntry } from "@workspace/shared/types/request-log";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { cn } from "@workspace/ui/lib/utils";
-import { useStoreDocument } from "@/hooks/use-store-document";
+import { useStorageValue } from "@/hooks/use-storage-value";
 import { API_ORIGIN } from "@/lib/config";
+import { getRequestLog, REQUEST_LOG_KEY } from "@/lib/logged-fetch";
 import { BANNER_ORIGIN, DARS_ORIGIN } from "@/lib/temple-urls";
 
 const SITE_NAMES: Record<string, string> = {
@@ -48,8 +49,8 @@ function whenSent(entry: RequestLogEntry, now: Date): string {
 
 /** Every request the extension sent, newest first. */
 export function RequestList() {
-  const log = useStoreDocument("requestLog");
-  const entries = log.value?.entries ?? [];
+  const log = useStorageValue(REQUEST_LOG_KEY, getRequestLog);
+  const entries = log?.entries ?? [];
   const now = new Date();
 
   return (
@@ -57,7 +58,7 @@ export function RequestList() {
       <h2 id="requests-heading" className="font-medium">
         Requests sent by BetterSSB
       </h2>
-      {!log.loaded ? (
+      {log === undefined ? (
         <Skeleton className="h-24 rounded-2xl" />
       ) : entries.length === 0 ? (
         <p className="text-muted-foreground">No requests yet.</p>
