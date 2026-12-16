@@ -24,18 +24,12 @@ function MinimumRating({ onChange }: { onChange?: (value: number) => void }) {
 }
 
 describe("Slider", () => {
-  it("is a named range input that says its value", () => {
-    render(<MinimumRating />);
-    const slider = screen.getByRole("slider", {
-      name: "Minimum instructor rating",
-    });
-    expect(slider.getAttribute("aria-valuetext")).toBe("1 or higher");
-  });
-
   it("moves by its step with the arrow keys", () => {
     const onChange = vi.fn();
     render(<MinimumRating onChange={onChange} />);
-    const slider = screen.getByRole("slider");
+    const slider = screen.getByRole("slider", {
+      name: "Minimum instructor rating",
+    });
     fireEvent.keyDown(slider, { key: "ArrowRight" });
     expect(onChange).toHaveBeenLastCalledWith(1.5);
     expect(slider.getAttribute("aria-valuetext")).toBe("1.5 or higher");

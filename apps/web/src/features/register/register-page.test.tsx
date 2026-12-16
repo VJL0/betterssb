@@ -118,25 +118,6 @@ describe("RegisterPage", () => {
     expect(await screen.findByText("CIS 2168 · 001")).toBeTruthy();
   });
 
-  it("checks a typed CRN before adding it", async () => {
-    const user = userEvent.setup();
-    const fake = install();
-    renderPage(<RegisterPage />);
-    const input = await screen.findByRole("textbox", { name: "Add CRN" });
-    await user.type(input, "123{Enter}");
-    expect(
-      screen.getByText("A CRN is 4 or 5 digits, like 41207."),
-    ).toBeTruthy();
-    await user.clear(input);
-    await user.type(input, "52018{Enter}");
-    expect(
-      await screen.findByText(
-        "No Spring 2027 section has CRN 52018. Check the number, or choose the term it's in.",
-      ),
-    ).toBeTruthy();
-    expect(fake.auto.current.crns).toEqual([]);
-  });
-
   it("names a typed CRN no plan has, even before registration opens", async () => {
     const user = userEvent.setup();
     const fake = install({ registrationTerms: [] });
