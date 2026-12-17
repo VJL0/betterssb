@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -33,7 +34,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
     )
     settings: Settings = app.state.settings
-    engine = create_async_engine(settings.DATABASE_URL, pool_pre_ping=True)
+    connect_args = {}
+    if settings.ENVIRONMENT == "production":
+        connect_args["ssl"] = ssl.create_default_context()
+
+    engine = create_async_engine(
+        settings.DATABASE_URL, connect_args=connect_args, pool_pre_ping=True
+    )
     async with Redis.from_url(settings.REDIS_URL) as redis:
         app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
         app.state.redis = redis
